@@ -12,6 +12,14 @@ enum class FiducialFamily(val label: String, val dictionaryId: Int, val size: In
     ARUCO_6X6_250("ArUco 6x6", Objdetect.DICT_6X6_250, 250),
     ARUCO_ORIGINAL("ArUco original", Objdetect.DICT_ARUCO_ORIGINAL, 1024);
 
+    /** The marker's grid of data bits, e.g. "6×6". */
+    val grid: String
+        get() = when (this) {
+            APRILTAG_36H11, ARUCO_6X6_250 -> "6×6"
+            APRILTAG_25H9, ARUCO_5X5_100, ARUCO_ORIGINAL -> "5×5"
+            APRILTAG_16H5, ARUCO_4X4_50 -> "4×4"
+        }
+
     /** The "format" string stored with scans of this family. */
     val formatName: String get() = name
 

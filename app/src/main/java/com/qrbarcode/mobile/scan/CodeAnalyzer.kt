@@ -1,9 +1,12 @@
 package com.qrbarcode.mobile.scan
 
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.common.InputImage
 import com.qrbarcode.mobile.data.FiducialFamily
@@ -28,6 +31,8 @@ class CodeAnalyzer(
     var closed = false
 
     private val fiducials = FiducialDetector()
+    private val gridSizer = GridSizer()
+    private val main = Handler(Looper.getMainLooper())
 
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
     override fun analyze(imageProxy: ImageProxy) {
@@ -67,13 +72,17 @@ class CodeAnalyzer(
             emptyList()
         }
 
-        task.addOnSuccessListener { barcodes ->
-            if (!closed) onResult(FrameResult(barcodes.mapNotNull { it.toDetection() } + tags, upW, upH, captured))
-        }.addOnFailureListener {
-            if (!closed) onResult(FrameResult(tags, upW, upH, captured))
-        }.addOnCompleteListener {
+        // Wait here (the analysis thread) so the frame is still open for measuring code grids.
+        val codes = try {
+            val found = Tasks.await(task).mapNotNull { it.toDetection() }
+            gridSizer.measure(found, imageProxy, rotation)
+        } catch (t: Throwable) {
+            emptyList()
+        } finally {
             imageProxy.close()
         }
+        val result = FrameResult(codes + tags, upW, upH, captured)
+        main.post { if (!closed) onResult(result) }
     }
 
     fun release() {

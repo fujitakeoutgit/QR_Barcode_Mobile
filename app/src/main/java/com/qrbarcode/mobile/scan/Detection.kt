@@ -17,6 +17,8 @@ data class Detection(
     val box: RectF?,
     val corners: List<PointF>? = null,
     val pose: Pose? = null,
+    /** Module grid size for 2D codes, e.g. "21×21 (v1)", when it could be measured. */
+    val grid: String? = null,
 )
 
 /**

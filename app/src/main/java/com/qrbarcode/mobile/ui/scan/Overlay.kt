@@ -96,9 +96,8 @@ fun VrOverlay(
         val pad = 4.dp.toPx()
         val gap = 4.dp.toPx()
         val minLabelWidth = 160.dp.toPx()
-        val placed = mutableListOf<Rect>()
 
-        // Larger codes first so their labels get the natural spot.
+        // Larger codes first, so smaller codes and their labels draw on top.
         val visible = tracker.tracks
             .filter { it.confirmed }
             .map { Triple(it, it.geometryAt(now), it.alphaAt(now)) }
@@ -133,11 +132,12 @@ fun VrOverlay(
 
             if (showAxes && g.pose != null) drawAxes(g.pose, min(r.width, r.height), alpha)
 
-            val labelWidth = max(r.width, minLabelWidth).coerceAtMost(size.width)
-            val left = r.left.coerceIn(0f, max(0f, size.width - labelWidth))
+            // Labels are locked to the code: value just above it, type and size just below,
+            // both left aligned with it. They may overlap other labels.
+            val labelWidth = max(r.width, minLabelWidth)
+            val left = r.left
             val maxTextWidth = max(1, (labelWidth - pad * 2).toInt())
 
-            // Value above the box, left aligned, ellipsized; nudged up if it would overlap another label.
             val valueLayout = measurer.measure(
                 text = AnnotatedString(t.label),
                 style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium),
@@ -147,37 +147,20 @@ fun VrOverlay(
                 constraints = Constraints(maxWidth = maxTextWidth),
             )
             val valueSize = Size(valueLayout.size.width + pad * 2, valueLayout.size.height + pad * 2)
-            var valueTop = r.top - gap - valueSize.height
-            repeat(4) {
-                val candidate = Rect(Offset(left, valueTop), valueSize)
-                if (placed.none { it.overlaps(candidate) }) return@repeat
-                valueTop -= valueSize.height + gap
-            }
-            valueTop = valueTop.coerceAtLeast(0f)
-            val valueRect = Rect(Offset(left, valueTop), valueSize)
-            placed += valueRect
-            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), valueRect.topLeft, valueSize, CornerRadius(4.dp.toPx()))
+            val valueTop = r.top - gap - valueSize.height
+            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), Offset(left, valueTop), valueSize, CornerRadius(4.dp.toPx()))
             drawText(valueLayout, topLeft = Offset(left + pad, valueTop + pad), alpha = alpha)
 
-            // Encoding type under the box, left aligned; nudged down on overlap.
             val formatLayout = measurer.measure(
-                text = AnnotatedString(t.format),
+                text = AnnotatedString(t.formatLabel),
                 style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 constraints = Constraints(maxWidth = maxTextWidth),
             )
             val formatSize = Size(formatLayout.size.width + pad * 2, formatLayout.size.height + pad * 2)
-            var formatTop = r.bottom + gap
-            repeat(4) {
-                val candidate = Rect(Offset(left, formatTop), formatSize)
-                if (placed.none { it.overlaps(candidate) }) return@repeat
-                formatTop += formatSize.height + gap
-            }
-            formatTop = formatTop.coerceAtMost(size.height - formatSize.height)
-            val formatRect = Rect(Offset(left, formatTop), formatSize)
-            placed += formatRect
-            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), formatRect.topLeft, formatSize, CornerRadius(4.dp.toPx()))
+            val formatTop = r.bottom + gap
+            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), Offset(left, formatTop), formatSize, CornerRadius(4.dp.toPx()))
             drawText(formatLayout, topLeft = Offset(left + pad, formatTop + pad), alpha = alpha)
         }
     }

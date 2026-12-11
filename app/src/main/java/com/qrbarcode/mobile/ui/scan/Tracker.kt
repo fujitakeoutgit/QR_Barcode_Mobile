@@ -81,6 +81,20 @@ class Track(
     var label: String = makeLabel()
         private set
 
+    /** Measured module grid of a 2D code, e.g. "21×21 (v1)". */
+    private var grid: String? = null
+
+    /** Size shown under the code: module grid for 2D codes and tags, length for 1D barcodes. */
+    val sizeLabel: String?
+        get() = when {
+            isFiducial -> FiducialFamily.fromFormat(format)?.grid
+            isLinear -> if (value.all { it.isDigit() }) "${value.length} digits" else "${value.length} chars"
+            else -> grid
+        }
+
+    /** The type and size line under the code, e.g. "QR_CODE · 21×21 (v1)". */
+    val formatLabel: String get() = sizeLabel?.let { "$format · $it" } ?: format
+
     private fun makeLabel() = if (isFiducial) "ID $value" else value.replace(Regex("\\s+"), " ")
 
     /**
@@ -117,10 +131,11 @@ class Track(
     private var poseDepths: FloatArray? = null
     private var poseSeenNanos = 0L
 
-    fun update(readValue: String, readFormat: String, corners: List<Offset>, pose: ViewPose?, captureNanos: Long) {
+    fun update(readValue: String, readFormat: String, readGrid: String?, corners: List<Offset>, pose: ViewPose?, captureNanos: Long) {
         hits = if (captureNanos - lastSeenNanos < RESET_GAP_NANOS) hits + 1 else 1
         lastSeenNanos = captureNanos
         vote(readValue, readFormat)
+        if (readGrid != null && readValue == value && readFormat == format) grid = readGrid
         corners.forEachIndexed { i, p ->
             cornerFilters[i * 2].update(p.x.toDouble(), captureNanos)
             cornerFilters[i * 2 + 1].update(p.y.toDouble(), captureNanos)
@@ -147,6 +162,7 @@ class Track(
         if (bestValue != value || bestFormat != format) {
             value = bestValue
             format = bestFormat
+            grid = null
             isUrl = ContentParser.parse(value, format) is UrlContent
             label = makeLabel()
         }
@@ -273,7 +289,7 @@ class Tracker {
 
         return mapped.map { m ->
             val track = m.track ?: Track(nextId++, m.d.value, m.d.format, stabilize).also { tracks += it }
-            track.update(m.d.value, m.d.format, m.corners, m.pose, now)
+            track.update(m.d.value, m.d.format, m.d.grid, m.corners, m.pose, now)
             track
         }
     }
