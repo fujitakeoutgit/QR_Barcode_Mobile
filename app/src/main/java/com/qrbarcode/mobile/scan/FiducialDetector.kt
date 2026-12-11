@@ -131,7 +131,7 @@ class FiducialDetector {
         }
         val m = Mat(4, 1, CvType.CV_32FC2)
         try {
-            m.put(0, 0, *pts)
+            m.put(0, 0, pts)
             Imgproc.cornerSubPix(full, m, Size(5.0, 5.0), Size(-1.0, -1.0), TermCriteria(TermCriteria.EPS + TermCriteria.COUNT, 20, 0.05))
             for (k in 0 until 4) {
                 val d = m.get(k, 0)
