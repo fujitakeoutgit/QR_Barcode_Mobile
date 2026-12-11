@@ -31,6 +31,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -92,11 +93,6 @@ fun VrOverlay(
         @Suppress("UNUSED_VARIABLE")
         val tick = frameTick // subscribe to frame updates
         val now = SystemClock.elapsedRealtimeNanos()
-        val stroke = 3.dp.toPx()
-        val pad = 4.dp.toPx()
-        val gap = 4.dp.toPx()
-        val minLabelWidth = 160.dp.toPx()
-
         // Larger codes first, so smaller codes and their labels draw on top.
         val visible = tracker.tracks
             .filter { it.confirmed }
@@ -104,66 +100,80 @@ fun VrOverlay(
             .filter { it.third > 0f }
             .sortedByDescending { it.second.rect.width * it.second.rect.height }
 
-        for ((t, g, alpha) in visible) {
-            val color = when {
-                t.isFiducial -> TagBoxColor
-                t.isUrl -> UrlBoxColor
-                else -> BoxColor
-            }
-            val r = g.rect
-            val line = g.line
-            if (line != null) {
-                // 1D barcode: a line through the bars instead of a box.
-                val (a, b) = line
-                if (t.id == highlightId) {
-                    drawLine(color.copy(alpha = 0.35f * alpha), a, b, strokeWidth = stroke * 5, cap = StrokeCap.Round)
-                }
-                drawLine(Color.Black.copy(alpha = 0.45f * alpha), a, b, strokeWidth = stroke + 2.dp.toPx(), cap = StrokeCap.Round)
-                drawLine(color, a, b, strokeWidth = stroke, cap = StrokeCap.Round, alpha = alpha)
-            } else {
-                val path = Path().apply {
-                    moveTo(g.corners[0].x, g.corners[0].y)
-                    for (i in 1..3) lineTo(g.corners[i].x, g.corners[i].y)
-                    close()
-                }
-                if (t.id == highlightId) drawPath(path, color.copy(alpha = 0.35f * alpha))
-                drawPath(path, color, alpha = alpha, style = Stroke(stroke, join = StrokeJoin.Round))
-            }
-
-            if (showAxes && g.pose != null) drawAxes(g.pose, min(r.width, r.height), alpha)
-
-            // Labels are locked to the code: value just above it, type and size just below,
-            // both left aligned with it. They may overlap other labels.
-            val labelWidth = max(r.width, minLabelWidth)
-            val left = r.left
-            val maxTextWidth = max(1, (labelWidth - pad * 2).toInt())
-
-            val valueLayout = measurer.measure(
-                text = AnnotatedString(t.label),
-                style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium),
-                overflow = TextOverflow.Ellipsis,
-                softWrap = true,
-                maxLines = 1,
-                constraints = Constraints(maxWidth = maxTextWidth),
-            )
-            val valueSize = Size(valueLayout.size.width + pad * 2, valueLayout.size.height + pad * 2)
-            val valueTop = r.top - gap - valueSize.height
-            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), Offset(left, valueTop), valueSize, CornerRadius(4.dp.toPx()))
-            drawText(valueLayout, topLeft = Offset(left + pad, valueTop + pad), alpha = alpha)
-
-            val formatLayout = measurer.measure(
-                text = AnnotatedString(t.formatLabel),
-                style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                constraints = Constraints(maxWidth = maxTextWidth),
-            )
-            val formatSize = Size(formatLayout.size.width + pad * 2, formatLayout.size.height + pad * 2)
-            val formatTop = r.bottom + gap
-            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), Offset(left, formatTop), formatSize, CornerRadius(4.dp.toPx()))
-            drawText(formatLayout, topLeft = Offset(left + pad, formatTop + pad), alpha = alpha)
-        }
+        for ((t, g, alpha) in visible) drawTrack(t, g, alpha, t.id == highlightId, showAxes, measurer)
     }
+}
+
+/** Draws one code: its box (or scan line for 1D barcodes), tag axes, and labels. */
+internal fun DrawScope.drawTrack(
+    t: Track,
+    g: TrackedGeometry,
+    alpha: Float,
+    highlighted: Boolean,
+    showAxes: Boolean,
+    measurer: TextMeasurer,
+) {
+    val stroke = 3.dp.toPx()
+    val pad = 4.dp.toPx()
+    val gap = 4.dp.toPx()
+    val minLabelWidth = 160.dp.toPx()
+    val color = when {
+        t.isFiducial -> TagBoxColor
+        t.isUrl -> UrlBoxColor
+        else -> BoxColor
+    }
+    val r = g.rect
+    val line = g.line
+    if (line != null) {
+        // 1D barcode: a line through the bars instead of a box.
+        val (a, b) = line
+        if (highlighted) {
+            drawLine(color.copy(alpha = 0.35f * alpha), a, b, strokeWidth = stroke * 5, cap = StrokeCap.Round)
+        }
+        drawLine(Color.Black.copy(alpha = 0.45f * alpha), a, b, strokeWidth = stroke + 2.dp.toPx(), cap = StrokeCap.Round)
+        drawLine(color, a, b, strokeWidth = stroke, cap = StrokeCap.Round, alpha = alpha)
+    } else {
+        val path = Path().apply {
+            moveTo(g.corners[0].x, g.corners[0].y)
+            for (i in 1..3) lineTo(g.corners[i].x, g.corners[i].y)
+            close()
+        }
+        if (highlighted) drawPath(path, color.copy(alpha = 0.35f * alpha))
+        drawPath(path, color, alpha = alpha, style = Stroke(stroke, join = StrokeJoin.Round))
+    }
+
+    if (showAxes && g.pose != null) drawAxes(g.pose, min(r.width, r.height), alpha)
+
+    // Labels are locked to the code: value just above it, type and size just below,
+    // both left aligned with it. They may overlap other labels.
+    val labelWidth = max(r.width, minLabelWidth)
+    val left = r.left
+    val maxTextWidth = max(1, (labelWidth - pad * 2).toInt())
+
+    val valueLayout = measurer.measure(
+        text = AnnotatedString(t.label),
+        style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+        overflow = TextOverflow.Ellipsis,
+        softWrap = true,
+        maxLines = 1,
+        constraints = Constraints(maxWidth = maxTextWidth),
+    )
+    val valueSize = Size(valueLayout.size.width + pad * 2, valueLayout.size.height + pad * 2)
+    val valueTop = r.top - gap - valueSize.height
+    drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), Offset(left, valueTop), valueSize, CornerRadius(4.dp.toPx()))
+    drawText(valueLayout, topLeft = Offset(left + pad, valueTop + pad), alpha = alpha)
+
+    val formatLayout = measurer.measure(
+        text = AnnotatedString(t.formatLabel),
+        style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold),
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        constraints = Constraints(maxWidth = maxTextWidth),
+    )
+    val formatSize = Size(formatLayout.size.width + pad * 2, formatLayout.size.height + pad * 2)
+    val formatTop = r.bottom + gap
+    drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), Offset(left, formatTop), formatSize, CornerRadius(4.dp.toPx()))
+    drawText(formatLayout, topLeft = Offset(left + pad, formatTop + pad), alpha = alpha)
 }
 
 /** Draws red/green/blue X/Y/Z arrows from the tag center, back to front, with a gray hub. */

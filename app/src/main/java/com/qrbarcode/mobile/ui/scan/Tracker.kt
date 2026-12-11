@@ -240,6 +240,10 @@ class Tracker {
 
     fun clear() = tracks.clear()
 
+    /** Each detection of the last [update] with the track it was matched to. */
+    var lastMatches: List<Pair<Detection, Track>> = emptyList()
+        private set
+
     /** Updates tracks from a frame and returns the tracks seen in it. */
     fun update(frame: FrameResult, view: IntSize): List<Track> {
         val now = frame.timestampNanos
@@ -287,20 +291,23 @@ class Tracker {
                 ?.also { unmatched.remove(it) }
         }
 
-        return mapped.map { m ->
+        lastMatches = mapped.map { m ->
             val track = m.track ?: Track(nextId++, m.d.value, m.d.format, stabilize).also { tracks += it }
             track.update(m.d.value, m.d.format, m.d.grid, m.corners, m.pose, now)
-            track
+            m.d to track
         }
+        return lastMatches.map { it.second }
     }
 
     /** The confirmed code under [p] at [nowNanos], preferring the smallest when they overlap. */
     fun hit(p: Offset, nowNanos: Long, slop: Float): Track? = tracks
         .filter { it.confirmed }
         .map { it to it.geometryAt(nowNanos).rect }
-        .filter { (_, r) ->
-            Rect(r.left - slop, r.top - slop * 3, maxOf(r.right, r.left + slop * 8) + slop, r.bottom + slop * 2.5f).contains(p)
-        }
+        .filter { (_, r) -> hitArea(r, slop).contains(p) }
         .minByOrNull { (_, r) -> r.width * r.height }
         ?.first
 }
+
+/** Where a tap counts for a code drawn in [r]: the code plus its labels above and below. */
+fun hitArea(r: Rect, slop: Float) =
+    Rect(r.left - slop, r.top - slop * 3, maxOf(r.right, r.left + slop * 8) + slop, r.bottom + slop * 2.5f)

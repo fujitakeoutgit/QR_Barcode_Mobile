@@ -1,5 +1,6 @@
 package com.qrbarcode.mobile.scan
 
+import android.graphics.Bitmap
 import android.graphics.PointF
 import android.graphics.RectF
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -29,6 +30,8 @@ data class FrameResult(
     val imageWidth: Int,
     val imageHeight: Int,
     val timestampNanos: Long,
+    /** An upright copy of the frame, when it may beat the session's MAX frame. */
+    val snapshot: Bitmap? = null,
 )
 
 fun barcodeFormatName(format: Int): String = when (format) {

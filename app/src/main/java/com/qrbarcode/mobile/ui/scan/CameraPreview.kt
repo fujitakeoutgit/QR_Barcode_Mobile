@@ -46,6 +46,8 @@ fun CameraPreview(
     fiducialFamilies: List<FiducialFamily>,
     /** Analyze frames at a higher resolution: reads smaller codes, at a lower frame rate. */
     highRes: Boolean,
+    /** Ask for a frame snapshot when a frame has more codes than this (MAX_VALUE: never). */
+    snapshotAbove: Int,
     onCamera: (Camera?) -> Unit,
     onFrame: (FrameResult) -> Unit,
 ) {
@@ -64,7 +66,10 @@ fun CameraPreview(
     val scanner = remember { BarcodeScanning.getClient() }
     val analyzer = remember { CodeAnalyzer(scanner) { latestOnFrame(it) } }
 
-    SideEffect { analyzer.families = fiducialFamilies }
+    SideEffect {
+        analyzer.families = fiducialFamilies
+        analyzer.snapshotAbove = snapshotAbove
+    }
 
     // One analysis thread for the life of the preview, so rebinding (e.g. for a resolution
     // change) never has two threads using the analyzer's native buffers.

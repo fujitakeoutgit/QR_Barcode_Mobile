@@ -1,5 +1,6 @@
 package com.qrbarcode.mobile.data
 
+import com.qrbarcode.mobile.scan.MaxFrame
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +17,19 @@ data class FoundCode(val value: String, val format: String, val firstSeen: Long)
 class FoundSession {
     private val _items = MutableStateFlow<List<FoundCode>>(emptyList())
     val items: StateFlow<List<FoundCode>> = _items.asStateFlow()
+
+    private val _maxFrame = MutableStateFlow<MaxFrame?>(null)
+
+    /** The VR frame with the most codes this session, shown by the MAX overlay. */
+    val maxFrame: StateFlow<MaxFrame?> = _maxFrame.asStateFlow()
+
+    /** Keeps [frame] if it has more codes than the current MAX frame. */
+    fun offerMax(frame: MaxFrame): Boolean {
+        val current = _maxFrame.value
+        if (current != null && current.codes.size >= frame.codes.size) return false
+        _maxFrame.value = frame
+        return true
+    }
 
     /** Value of the last code handled by Fast mode, used to avoid instantly re-scanning it. */
     @Volatile
@@ -38,5 +52,6 @@ class FoundSession {
 
     fun clear() {
         _items.value = emptyList()
+        _maxFrame.value = null
     }
 }

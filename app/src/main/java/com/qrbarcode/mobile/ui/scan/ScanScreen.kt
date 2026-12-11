@@ -92,6 +92,12 @@ import com.qrbarcode.mobile.data.FiducialFamily
 import com.qrbarcode.mobile.data.ScanMode
 import com.qrbarcode.mobile.data.UrlContent
 import com.qrbarcode.mobile.scan.Detection
+import com.qrbarcode.mobile.scan.MaxFrame
+import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import com.qrbarcode.mobile.scan.FrameResult
 import com.qrbarcode.mobile.ui.common.MenuButton
 import com.qrbarcode.mobile.ui.theme.appBarColors
@@ -262,6 +268,10 @@ private fun ScannerArea(
     val haptics = LocalHapticFeedback.current
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     val tracker = remember { Tracker() }
+    val maxFrame by container.session.maxFrame.collectAsStateWithLifecycle()
+    var maxOn by rememberSaveable { mutableStateOf(false) }
+    var maxOpacity by rememberSaveable { mutableFloatStateOf(1f) }
+    LaunchedEffect(isVr) { if (!isVr) maxOn = false }
     SideEffect { tracker.stabilize = settings.stabilize }
     var handled by remember { mutableStateOf(false) }
     var highlightId by remember { mutableStateOf<Long?>(null) }
@@ -317,6 +327,17 @@ private fun ScannerArea(
             for (t in seen) {
                 if (container.session.add(t.value, t.format) && currentSettings.vibrate) container.feedback.vibrate(25)
             }
+            // A snapshot comes with frames that may hold more codes than the MAX frame.
+            val snapshot = frame.snapshot
+            if (snapshot != null) {
+                val codes = tracker.lastMatches
+                    .filter { (_, t) -> t.confirmed }
+                    .distinctBy { (_, t) -> t.id }
+                    .map { (d, t) -> d.copy(value = t.value, format = t.format, grid = d.grid.takeIf { d.value == t.value }) }
+                if (codes.isNotEmpty()) {
+                    container.session.offerMax(MaxFrame(snapshot, frame.imageWidth, frame.imageHeight, codes))
+                }
+            }
         } else if (!handled) {
             val skip = container.session.lastFastValue
             val recentlyEntered = SystemClock.uptimeMillis() - enterTime < 2000
@@ -367,10 +388,21 @@ private fun ScannerArea(
             // Fast mode reads one code, so it can afford more detail for small or dense codes;
             // VR keeps a lower resolution for a higher frame rate and smoother tracking.
             highRes = !isVr,
+            snapshotAbove = if (isVr) maxFrame?.codes?.size ?: 0 else Int.MAX_VALUE,
             onCamera = onCamera,
             onFrame = { onFrame(it) },
         )
-        if (isVr) {
+        if (isVr && maxOn) {
+            // Live reading continues underneath; only the MAX layer's codes are drawn and tappable.
+            MaxOverlay(
+                frame = maxFrame,
+                opacity = maxOpacity,
+                highlightId = highlightId,
+                showAxes = settings.showAxes,
+                onTap = { onCodeTapped(it, longPress = false) },
+                onLongPress = { onCodeTapped(it, longPress = true) },
+            )
+        } else if (isVr) {
             VrOverlay(
                 tracker = tracker,
                 highlightId = highlightId,
@@ -381,11 +413,21 @@ private fun ScannerArea(
         } else {
             FastOverlay()
         }
-        HintPill(
+        if (isVr && maxOn) {
+            OpacityBar(
+                value = maxOpacity,
+                onChange = { maxOpacity = it },
+                count = maxFrame?.codes?.size ?: 0,
+                modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
+            )
+        } else HintPill(
             text = if (isVr) "Tap a code to open / copy · long-press to copy" else "Point the camera at a QR code or barcode",
             modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
         )
         ZoomBar(
+            showMax = isVr,
+            maxOn = maxOn,
+            onMaxChange = { maxOn = it },
             value = linearZoom,
             onChange = { setZoom(it) },
             stabilize = settings.stabilize,
@@ -400,14 +442,22 @@ private fun ScannerArea(
 
 @Composable
 private fun ZoomBar(
+    showMax: Boolean,
+    maxOn: Boolean,
+    onMaxChange: (Boolean) -> Unit,
     value: Float,
     onChange: (Float) -> Unit,
     stabilize: Boolean,
     onStabilizeChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    Column(modifier.fillMaxWidth()) {
+        if (showMax) {
+            // Centered above the zoom-out button.
+            MaxToggle(maxOn, onMaxChange, Modifier.padding(start = 10.dp))
+        }
     Row(
-        modifier
+        Modifier
             .fillMaxWidth()
             .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -431,6 +481,51 @@ private fun ZoomBar(
                 if (stabilize) StabilizeIcons.On else StabilizeIcons.Off,
                 contentDescription = if (stabilize) "Stabilize on" else "Stabilize off",
             )
+        }
+    }
+    }
+}
+
+/** Boxed "MAX" toggle: filled white when on. */
+@Composable
+private fun MaxToggle(on: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (on) Color.White else Color.Black.copy(alpha = 0.35f))
+            .border(1.5.dp, Color.White, RoundedCornerShape(6.dp))
+            .toggleable(value = on, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+    ) {
+        Text(
+            "MAX",
+            color = if (on) Color.Black else Color.White,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+/** Opacity slider for the MAX layer, with its code count. */
+@Composable
+private fun OpacityBar(value: Float, onChange: (Float) -> Unit, count: Int, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = Color.Black.copy(alpha = 0.6f),
+        contentColor = Color.White,
+    ) {
+        Row(
+            Modifier.padding(start = 14.dp, end = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                if (count == 1) "MAX · 1 code" else "MAX · $count codes",
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text("Opacity", style = MaterialTheme.typography.labelMedium)
+            ThinSlider(value = value, onChange = onChange, modifier = Modifier.width(140.dp))
         }
     }
 }

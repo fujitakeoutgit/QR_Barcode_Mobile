@@ -1,5 +1,7 @@
 package com.qrbarcode.mobile.scan
 
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -29,6 +31,12 @@ class CodeAnalyzer(
 
     @Volatile
     var closed = false
+
+    /** Snapshot frames with more codes than this (the MAX frame's count). MAX_VALUE: never. */
+    @Volatile
+    var snapshotAbove: Int = Int.MAX_VALUE
+
+    private var lastSnapshotNanos = 0L
 
     private val fiducials = FiducialDetector()
     private val gridSizer = GridSizer()
@@ -72,17 +80,37 @@ class CodeAnalyzer(
             emptyList()
         }
 
-        // Wait here (the analysis thread) so the frame is still open for measuring code grids.
+        // Wait here (the analysis thread) so the frame is still open for measuring code grids
+        // and taking a snapshot.
+        var snapshot: Bitmap? = null
         val codes = try {
-            val found = Tasks.await(task).mapNotNull { it.toDetection() }
-            gridSizer.measure(found, imageProxy, rotation)
-        } catch (t: Throwable) {
-            emptyList()
+            val found = try {
+                gridSizer.measure(Tasks.await(task).mapNotNull { it.toDetection() }, imageProxy, rotation)
+            } catch (t: Throwable) {
+                emptyList()
+            }
+            if (found.size + tags.size > snapshotAbove && now - lastSnapshotNanos > SNAPSHOT_INTERVAL_NANOS) {
+                lastSnapshotNanos = now
+                snapshot = try {
+                    upright(imageProxy.toBitmap(), rotation)
+                } catch (t: Throwable) {
+                    null
+                }
+            }
+            found
         } finally {
             imageProxy.close()
         }
-        val result = FrameResult(codes + tags, upW, upH, captured)
+        val result = FrameResult(codes + tags, upW, upH, captured, snapshot)
         main.post { if (!closed) onResult(result) }
+    }
+
+    private fun upright(bitmap: Bitmap, rotation: Int): Bitmap =
+        if (rotation % 360 == 0) bitmap
+        else Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { postRotate(rotation.toFloat()) }, true)
+
+    private companion object {
+        const val SNAPSHOT_INTERVAL_NANOS = 300_000_000L
     }
 
     fun release() {
