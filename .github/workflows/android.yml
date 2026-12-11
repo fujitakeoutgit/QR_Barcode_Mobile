@@ -8,6 +8,8 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -30,3 +32,16 @@ jobs:
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/apk/debug/*.apk
+
+      - name: Publish APK as the "latest-apk" release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk qr-barcode-scanner.apk
+          gh release delete latest-apk --yes --cleanup-tag || true
+          gh release create latest-apk qr-barcode-scanner.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Latest APK (${GITHUB_REF_NAME})" \
+            --notes "Built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}. Download qr-barcode-scanner.apk and install it on your phone."
