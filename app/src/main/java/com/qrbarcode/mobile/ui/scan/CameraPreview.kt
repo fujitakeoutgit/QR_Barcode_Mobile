@@ -44,6 +44,8 @@ fun CameraPreview(
     modifier: Modifier,
     torchOn: Boolean,
     fiducialFamilies: List<FiducialFamily>,
+    /** Analyze frames at a higher resolution: reads smaller codes, at a lower frame rate. */
+    highRes: Boolean,
     onCamera: (Camera?) -> Unit,
     onFrame: (FrameResult) -> Unit,
 ) {
@@ -64,8 +66,20 @@ fun CameraPreview(
 
     SideEffect { analyzer.families = fiducialFamilies }
 
-    DisposableEffect(lifecycleOwner) {
-        val executor = Executors.newSingleThreadExecutor()
+    // One analysis thread for the life of the preview, so rebinding (e.g. for a resolution
+    // change) never has two threads using the analyzer's native buffers.
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    // Registered before the binding effect so it is disposed after it.
+    DisposableEffect(Unit) {
+        onDispose {
+            analyzer.release()
+            scanner.close()
+            executor.execute { analyzer.releaseNative() }
+            executor.shutdown()
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, highRes) {
         val future = ProcessCameraProvider.getInstance(context)
         var provider: ProcessCameraProvider? = null
         var disposed = false
@@ -89,7 +103,9 @@ fun CameraPreview(
                     ResolutionSelector.Builder()
                         .setAspectRatioStrategy(aspect)
                         .setResolutionStrategy(
-                            ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                            ResolutionStrategy(
+                                if (highRes) Size(1920, 1440) else Size(1280, 960),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                         )
                         .build()
                 )
@@ -112,15 +128,6 @@ fun CameraPreview(
             provider?.unbindAll()
             camera = null
             latestOnCamera(null)
-            executor.execute { analyzer.releaseNative() }
-            executor.shutdown()
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            analyzer.release()
-            scanner.close()
         }
     }
 

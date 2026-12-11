@@ -202,10 +202,8 @@ fun ScanScreen(
                     isVr = isVr,
                     torchOn = torchOn,
                     camera = camera,
-                    onCamera = {
-                        camera = it
-                        if (it == null) torchOn = false
-                    },
+                    // The camera is rebound when the mode changes; the torch is re-applied to the new one.
+                    onCamera = { camera = it },
                     onResult = onResult,
                 )
                 if (showTray) {
@@ -276,6 +274,8 @@ private fun ScannerArea(
     var linearZoom by remember { mutableFloatStateOf(0f) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(camera, lifecycleOwner) {
+        // Carry the zoom over when the camera is rebound (it starts at 1x).
+        camera?.cameraControl?.setLinearZoom(linearZoom)
         val live = camera?.cameraInfo?.zoomState
         val observer = Observer<ZoomState> { linearZoom = it.linearZoom }
         live?.observe(lifecycleOwner, observer)
@@ -364,6 +364,9 @@ private fun ScannerArea(
             modifier = Modifier.fillMaxSize(),
             torchOn = torchOn,
             fiducialFamilies = families,
+            // Fast mode reads one code, so it can afford more detail for small or dense codes;
+            // VR keeps a lower resolution for a higher frame rate and smoother tracking.
+            highRes = !isVr,
             onCamera = onCamera,
             onFrame = { onFrame(it) },
         )
