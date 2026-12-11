@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Anchor
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.FlashOff
@@ -47,6 +48,8 @@ import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,6 +57,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -151,14 +155,7 @@ fun ScanScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("Scan") },
-                navigationIcon = {
-                    Row {
-                        MenuButton(onOpenDrawer)
-                        IconButton(onClick = onScanImage) {
-                            Icon(Icons.Outlined.Image, contentDescription = "Scan an image")
-                        }
-                    }
-                },
+                navigationIcon = { MenuButton(onOpenDrawer) },
                 actions = {
                     if (hasFlash) {
                         IconButton(onClick = { torchOn = !torchOn }) {
@@ -201,6 +198,7 @@ fun ScanScreen(
                         if (it == null) torchOn = false
                     },
                     onResult = onResult,
+                    onScanImage = onScanImage,
                 )
                 if (showTray) {
                     FoundTray(
@@ -253,11 +251,13 @@ private fun ScannerArea(
     camera: Camera?,
     onCamera: (Camera?) -> Unit,
     onResult: (Long) -> Unit,
+    onScanImage: () -> Unit,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
-    var tracked by remember { mutableStateOf<List<TrackedCode>>(emptyList()) }
+    val tracker = remember { Tracker() }
+    SideEffect { tracker.stabilize = settings.stabilize }
     var handled by remember { mutableStateOf(false) }
     var highlightId by remember { mutableStateOf<Long?>(null) }
     val enterTime = remember { SystemClock.uptimeMillis() }
@@ -280,7 +280,7 @@ private fun ScannerArea(
         currentCamera?.cameraControl?.setLinearZoom(v)
     }
 
-    LaunchedEffect(isVr) { tracked = emptyList() }
+    LaunchedEffect(isVr) { tracker.clear() }
     LaunchedEffect(highlightId) {
         if (highlightId != null) {
             delay(350)
@@ -288,42 +288,43 @@ private fun ScannerArea(
         }
     }
 
-    fun handleFast(d: Detection) {
+    fun handleFast(value: String, format: String) {
         val s = currentSettings
-        val record = container.record(d.value, d.format, "camera")
+        val record = container.record(value, format, "camera")
         container.feedback.onScan(s)
-        container.session.lastFastValue = d.value
-        if (s.autoCopy) Actions.copy(context, d.value, quiet = true)
+        container.session.lastFastValue = value
+        if (s.autoCopy) Actions.copy(context, value, quiet = true)
         onResult(record.id)
         if (s.autoOpenUrl) {
-            val parsed = ContentParser.parse(d.value, d.format)
+            val parsed = ContentParser.parse(value, format)
             if (parsed is UrlContent) Actions.openUrl(context, parsed.url)
         }
     }
 
     fun onFrame(frame: FrameResult) {
-        val now = SystemClock.uptimeMillis()
+        // Both modes track codes so that fiducial tags must be seen in a few frames in a row
+        // before they count, which filters out false detections.
+        val seen = tracker.update(frame, viewSize).filter { it.confirmed }
         if (currentVr) {
-            tracked = Tracker.update(tracked, frame, viewSize, now)
             // Only VR mode fills the session "found" tray. Fast mode goes straight to History.
-            for (d in frame.detections) {
-                if (container.session.add(d.value, d.format) && currentSettings.vibrate) container.feedback.vibrate(25)
+            for (t in seen) {
+                if (container.session.add(t.value, t.format) && currentSettings.vibrate) container.feedback.vibrate(25)
             }
         } else if (!handled) {
             val skip = container.session.lastFastValue
-            val cx = frame.imageWidth / 2f
-            val cy = frame.imageHeight / 2f
-            val pick = frame.detections
-                .filterNot { it.value == skip && now - enterTime < 2000 }
-                .minByOrNull { d -> d.box?.let { (Offset(it.centerX(), it.centerY()) - Offset(cx, cy)).getDistance() } ?: Float.MAX_VALUE }
+            val recentlyEntered = SystemClock.uptimeMillis() - enterTime < 2000
+            val center = Offset(viewSize.width / 2f, viewSize.height / 2f)
+            val pick = seen
+                .filterNot { it.value == skip && recentlyEntered }
+                .minByOrNull { (it.geometryAt(frame.timestampNanos).rect.center - center).getDistance() }
             if (pick != null) {
                 handled = true
-                handleFast(pick)
+                handleFast(pick.value, pick.format)
             }
         }
     }
 
-    fun onCodeTapped(t: TrackedCode, longPress: Boolean) {
+    fun onCodeTapped(t: Track, longPress: Boolean) {
         highlightId = t.id
         val s = currentSettings
         if (longPress) haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -361,7 +362,7 @@ private fun ScannerArea(
         )
         if (isVr) {
             VrOverlay(
-                tracked = tracked,
+                tracker = tracker,
                 highlightId = highlightId,
                 showAxes = settings.showAxes,
                 onTap = { onCodeTapped(it, longPress = false) },
@@ -377,13 +378,26 @@ private fun ScannerArea(
         ZoomBar(
             value = linearZoom,
             onChange = { setZoom(it) },
+            onScanImage = onScanImage,
+            stabilize = settings.stabilize,
+            onStabilizeChange = { on ->
+                container.settings.update { it.copy(stabilize = on) }
+                Actions.toast(context, if (on) "Stabilize on: steadier boxes, slower to follow" else "Stabilize off: boxes follow motion closely")
+            },
             modifier = Modifier.align(Alignment.BottomCenter),
         )
     }
 }
 
 @Composable
-private fun ZoomBar(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+private fun ZoomBar(
+    value: Float,
+    onChange: (Float) -> Unit,
+    onScanImage: () -> Unit,
+    stabilize: Boolean,
+    onStabilizeChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Row(
         modifier
             .fillMaxWidth()
@@ -406,6 +420,20 @@ private fun ZoomBar(value: Float, onChange: (Float) -> Unit, modifier: Modifier 
         )
         IconButton(onClick = { onChange(value + 0.1f) }) {
             Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = Color.White)
+        }
+        IconButton(onClick = onScanImage) {
+            Icon(Icons.Outlined.Image, contentDescription = "Scan an image", tint = Color.White)
+        }
+        IconToggleButton(
+            checked = stabilize,
+            onCheckedChange = onStabilizeChange,
+            colors = IconButtonDefaults.iconToggleButtonColors(
+                contentColor = Color.White,
+                checkedContentColor = Color.Black,
+                checkedContainerColor = Color.White,
+            ),
+        ) {
+            Icon(Icons.Outlined.Anchor, contentDescription = if (stabilize) "Stabilize on" else "Stabilize off")
         }
     }
 }

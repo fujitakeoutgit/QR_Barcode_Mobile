@@ -1,5 +1,6 @@
 package com.qrbarcode.mobile.scan
 
+import android.os.SystemClock
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -7,6 +8,7 @@ import com.google.mlkit.vision.barcode.BarcodeScanner
 import com.google.mlkit.vision.common.InputImage
 import com.qrbarcode.mobile.data.FiducialFamily
 import com.qrbarcode.mobile.util.OpenCvState
+import kotlin.math.abs
 
 /**
  * Runs ML Kit (QR + barcodes) and OpenCV (fiducial tags) on each camera frame.
@@ -34,6 +36,10 @@ class CodeAnalyzer(
             imageProxy.close()
             return
         }
+        // Sensor timestamps normally share the elapsedRealtime clock; fall back to "now" if not.
+        val now = SystemClock.elapsedRealtimeNanos()
+        val sensorTs = imageProxy.imageInfo.timestamp
+        val captured = if (abs(now - sensorTs) < 1_000_000_000L && sensorTs <= now) sensorTs else now
         val rotation = imageProxy.imageInfo.rotationDegrees
         val upW = if (rotation % 180 == 0) imageProxy.width else imageProxy.height
         val upH = if (rotation % 180 == 0) imageProxy.height else imageProxy.width
@@ -62,9 +68,9 @@ class CodeAnalyzer(
         }
 
         task.addOnSuccessListener { barcodes ->
-            if (!closed) onResult(FrameResult(barcodes.mapNotNull { it.toDetection() } + tags, upW, upH))
+            if (!closed) onResult(FrameResult(barcodes.mapNotNull { it.toDetection() } + tags, upW, upH, captured))
         }.addOnFailureListener {
-            if (!closed) onResult(FrameResult(tags, upW, upH))
+            if (!closed) onResult(FrameResult(tags, upW, upH, captured))
         }.addOnCompleteListener {
             imageProxy.close()
         }

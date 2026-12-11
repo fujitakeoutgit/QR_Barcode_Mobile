@@ -19,7 +19,15 @@ data class Detection(
     val pose: Pose? = null,
 )
 
-data class FrameResult(val detections: List<Detection>, val imageWidth: Int, val imageHeight: Int)
+/**
+ * @param timestampNanos when the frame was captured, in [android.os.SystemClock.elapsedRealtimeNanos] time.
+ */
+data class FrameResult(
+    val detections: List<Detection>,
+    val imageWidth: Int,
+    val imageHeight: Int,
+    val timestampNanos: Long,
+)
 
 fun barcodeFormatName(format: Int): String = when (format) {
     Barcode.FORMAT_QR_CODE -> "QR_CODE"

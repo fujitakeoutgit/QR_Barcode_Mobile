@@ -12,6 +12,9 @@ import org.opencv.core.MatOfPoint2f
 import org.opencv.core.MatOfPoint3f
 import org.opencv.core.Point
 import org.opencv.core.Point3
+import org.opencv.core.Size
+import org.opencv.core.TermCriteria
+import org.opencv.imgproc.Imgproc
 import org.opencv.objdetect.ArucoDetector
 import org.opencv.objdetect.DetectorParameters
 import org.opencv.objdetect.Objdetect
@@ -24,6 +27,7 @@ class FiducialDetector {
     private val detectors = HashMap<FiducialFamily, ArucoDetector>()
     private var bytes = ByteArray(0)
     private var gray: Mat? = null
+    private val small = Mat()
     private var frameW = 0
     private var frameH = 0
 
@@ -64,24 +68,38 @@ class FiducialDetector {
         val cameraMatrix = Mat(3, 3, CvType.CV_64F)
         cameraMatrix.put(0, 0, fx, 0.0, upW / 2.0, 0.0, fx, upH / 2.0, 0.0, 0.0, 1.0)
 
+        // Detect on a half-size image (about 4x faster), then refine corners at full size.
+        val downscale = maxOf(w, h) >= 1000
+        val search = if (downscale) {
+            Imgproc.pyrDown(img, small)
+            small
+        } else {
+            img
+        }
+        val scale = if (downscale) 2f else 1f
+
         val out = mutableListOf<Detection>()
         for (family in families) {
             val detector = detectors.getOrPut(family) {
                 val params = DetectorParameters()
-                params.set_cornerRefinementMethod(Objdetect.CORNER_REFINE_SUBPIX)
+                // Corners are refined on the full-resolution frame below instead.
+                params.set_cornerRefinementMethod(Objdetect.CORNER_REFINE_NONE)
+                // Stricter than the defaults: printed text can otherwise decode as small tags.
+                params.set_errorCorrectionRate(0.3)
+                params.set_maxErroneousBitsInBorderRate(0.2)
+                params.set_minOtsuStdDev(8.0)
+                params.set_minMarkerPerimeterRate(0.04)
                 ArucoDetector(Objdetect.getPredefinedDictionary(family.dictionaryId), params)
             }
             val corners = ArrayList<Mat>()
             val ids = Mat()
             try {
-                detector.detectMarkers(img, corners, ids)
+                detector.detectMarkers(search, corners, ids)
                 for (i in corners.indices) {
                     val c = corners[i]
                     val id = ids.get(i, 0)?.get(0)?.toInt() ?: continue
-                    val pts = (0 until 4).map { k ->
-                        val d = c.get(0, k)
-                        rotate(d[0].toFloat(), d[1].toFloat(), w, h, rotation)
-                    }
+                    val raw = refineCorners(img, c, scale)
+                    val pts = (0 until 4).map { k -> rotate(raw[k * 2], raw[k * 2 + 1], w, h, rotation) }
                     val box = RectF(
                         pts.minOf { it.x }, pts.minOf { it.y },
                         pts.maxOf { it.x }, pts.maxOf { it.y },
@@ -101,6 +119,31 @@ class FiducialDetector {
         }
         cameraMatrix.release()
         return out
+    }
+
+    /** Scales a detected corner set back to full size and refines it to sub-pixel accuracy. */
+    private fun refineCorners(full: Mat, corners: Mat, scale: Float): FloatArray {
+        val pts = FloatArray(8)
+        for (k in 0 until 4) {
+            val d = corners.get(0, k)
+            pts[k * 2] = d[0].toFloat() * scale
+            pts[k * 2 + 1] = d[1].toFloat() * scale
+        }
+        val m = Mat(4, 1, CvType.CV_32FC2)
+        try {
+            m.put(0, 0, *pts)
+            Imgproc.cornerSubPix(full, m, Size(5.0, 5.0), Size(-1.0, -1.0), TermCriteria(TermCriteria.EPS + TermCriteria.COUNT, 20, 0.05))
+            for (k in 0 until 4) {
+                val d = m.get(k, 0)
+                pts[k * 2] = d[0].toFloat()
+                pts[k * 2 + 1] = d[1].toFloat()
+            }
+        } catch (e: Exception) {
+            // keep the scaled corners
+        } finally {
+            m.release()
+        }
+        return pts
     }
 
     private fun estimatePose(pts: List<PointF>, cameraMatrix: Mat, f: Double, cx: Double, cy: Double): Pose? {
@@ -158,6 +201,7 @@ class FiducialDetector {
     fun release() {
         gray?.release()
         gray = null
+        small.release()
     }
 
     companion object {

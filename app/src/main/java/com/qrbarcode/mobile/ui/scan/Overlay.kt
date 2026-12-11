@@ -1,19 +1,24 @@
 package com.qrbarcode.mobile.ui.scan
 
 import android.graphics.PointF
+import android.os.SystemClock
 import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -29,13 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qrbarcode.mobile.data.ContentParser
-import com.qrbarcode.mobile.data.FiducialFamily
-import com.qrbarcode.mobile.data.UrlContent
-import com.qrbarcode.mobile.scan.FrameResult
 import kotlin.math.max
 import kotlin.math.min
 import androidx.compose.ui.graphics.lerp as lerpColor
@@ -52,95 +52,6 @@ class ViewMapper(imageWidth: Int, imageHeight: Int, viewWidth: Float, viewHeight
     fun map(r: RectF) = Rect(r.left * scale + dx, r.top * scale + dy, r.right * scale + dx, r.bottom * scale + dy)
 }
 
-data class ViewTip(val axis: Int, val point: Offset, val depth: Float)
-data class ViewPose(val origin: Offset, val originDepth: Float, val tips: List<ViewTip>)
-
-data class TrackedCode(
-    val id: Long,
-    val value: String,
-    val format: String,
-    val rect: Rect,
-    val corners: List<Offset>?,
-    val pose: ViewPose?,
-    val lastSeen: Long,
-    val isUrl: Boolean,
-    val isFiducial: Boolean,
-) {
-    val label: String get() = if (isFiducial) "ID $value" else value.replace(Regex("\\s+"), " ")
-}
-
-/** Keeps detections stable between frames: matches, smooths and briefly persists them. */
-object Tracker {
-    private var nextId = 1L
-    private const val KEEP_MS = 400L
-    private const val SMOOTH = 0.6f
-
-    fun update(prev: List<TrackedCode>, frame: FrameResult, view: IntSize, now: Long): List<TrackedCode> {
-        if (view.width == 0 || view.height == 0 || frame.imageWidth == 0 || frame.imageHeight == 0) return prev
-        val mapper = ViewMapper(frame.imageWidth, frame.imageHeight, view.width.toFloat(), view.height.toFloat())
-        val unmatched = prev.toMutableList()
-        val out = mutableListOf<TrackedCode>()
-        for (d in frame.detections) {
-            val box = d.box ?: continue
-            val rect = mapper.map(box)
-            val corners = d.corners?.map { mapper.map(it) }
-            val pose = d.pose?.let { p ->
-                ViewPose(mapper.map(p.origin), p.originDepth, p.tips.map { ViewTip(it.axis, mapper.map(it.point), it.depth) })
-            }
-            val match = unmatched
-                .filter { it.value == d.value && it.format == d.format }
-                .minByOrNull { (it.rect.center - rect.center).getDistance() }
-            if (match != null) {
-                unmatched.remove(match)
-                out += match.copy(
-                    rect = lerp(match.rect, rect, SMOOTH),
-                    corners = smooth(match.corners, corners),
-                    pose = smooth(match.pose, pose),
-                    lastSeen = now,
-                )
-            } else {
-                out += TrackedCode(
-                    id = nextId++,
-                    value = d.value,
-                    format = d.format,
-                    rect = rect,
-                    corners = corners,
-                    pose = pose,
-                    lastSeen = now,
-                    isUrl = ContentParser.parse(d.value, d.format) is UrlContent,
-                    isFiducial = FiducialFamily.fromFormat(d.format) != null,
-                )
-            }
-        }
-        unmatched.filterTo(out) { now - it.lastSeen < KEEP_MS }
-        return out
-    }
-
-    private fun smooth(old: List<Offset>?, new: List<Offset>?): List<Offset>? =
-        if (old == null || new == null || old.size != new.size) new
-        else old.zip(new) { a, b -> lerp(a, b, SMOOTH) }
-
-    private fun smooth(old: ViewPose?, new: ViewPose?): ViewPose? {
-        if (old == null || new == null) return new
-        return ViewPose(
-            origin = lerp(old.origin, new.origin, SMOOTH),
-            originDepth = new.originDepth,
-            tips = new.tips.map { t ->
-                val o = old.tips.firstOrNull { it.axis == t.axis }
-                if (o == null) t else t.copy(point = lerp(o.point, t.point, SMOOTH))
-            },
-        )
-    }
-
-    /** The code under [p], preferring the smallest one when they overlap. */
-    fun hit(list: List<TrackedCode>, p: Offset, slop: Float): TrackedCode? = list
-        .filter { t ->
-            val r = t.rect
-            Rect(r.left - slop, r.top - slop * 3, max(r.right, r.left + slop * 8) + slop, r.bottom + slop * 2.5f).contains(p)
-        }
-        .minByOrNull { it.rect.width * it.rect.height }
-}
-
 // ---- VR overlay --------------------------------------------------------------------------
 
 private val BoxColor = Color(0xFF00E676)
@@ -150,120 +61,135 @@ private val AxisColors = listOf(Color(0xFFE53935), Color(0xFF2EBD3A), Color(0xFF
 
 @Composable
 fun VrOverlay(
-    tracked: List<TrackedCode>,
+    tracker: Tracker,
     highlightId: Long?,
     showAxes: Boolean,
-    onTap: (TrackedCode) -> Unit,
-    onLongPress: (TrackedCode) -> Unit,
+    onTap: (Track) -> Unit,
+    onLongPress: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val measurer = rememberTextMeasurer()
-    val current by rememberUpdatedState(tracked)
     val tap by rememberUpdatedState(onTap)
     val longPress by rememberUpdatedState(onLongPress)
+
+    // Redraw on every display frame so boxes glide between analyzed camera frames.
+    var frameTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { frameTick = it }
+    }
 
     Canvas(
         modifier
             .fillMaxSize()
-            .pointerInput(Unit) {
+            .pointerInput(tracker) {
                 val slop = 12.dp.toPx()
                 detectTapGestures(
-                    onTap = { p -> Tracker.hit(current, p, slop)?.let(tap) },
-                    onLongPress = { p -> Tracker.hit(current, p, slop)?.let(longPress) },
+                    onTap = { p -> tracker.hit(p, SystemClock.elapsedRealtimeNanos(), slop)?.let(tap) },
+                    onLongPress = { p -> tracker.hit(p, SystemClock.elapsedRealtimeNanos(), slop)?.let(longPress) },
                 )
             }
     ) {
-        val valueStyle = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        @Suppress("UNUSED_VARIABLE")
+        val tick = frameTick // subscribe to frame updates
+        val now = SystemClock.elapsedRealtimeNanos()
         val stroke = 3.dp.toPx()
         val pad = 4.dp.toPx()
         val gap = 4.dp.toPx()
-        val radius = CornerRadius(6.dp.toPx())
         val minLabelWidth = 160.dp.toPx()
+        val placed = mutableListOf<Rect>()
 
-        for (t in tracked) {
+        // Larger codes first so their labels get the natural spot.
+        val visible = tracker.tracks
+            .filter { it.confirmed }
+            .map { Triple(it, it.geometryAt(now), it.alphaAt(now)) }
+            .filter { it.third > 0f }
+            .sortedByDescending { it.second.rect.width * it.second.rect.height }
+
+        for ((t, g, alpha) in visible) {
             val color = when {
                 t.isFiducial -> TagBoxColor
                 t.isUrl -> UrlBoxColor
                 else -> BoxColor
             }
-            val r = t.rect
-
-            // Box (quad that follows the code's perspective when corners are known).
-            val corners = t.corners
-            if (corners != null && corners.size == 4) {
-                val path = Path().apply {
-                    moveTo(corners[0].x, corners[0].y)
-                    for (i in 1..3) lineTo(corners[i].x, corners[i].y)
-                    close()
-                }
-                if (t.id == highlightId) drawPath(path, color.copy(alpha = 0.35f))
-                drawPath(path, color, style = Stroke(stroke, join = StrokeJoin.Round))
-            } else {
-                if (t.id == highlightId) drawRoundRect(color.copy(alpha = 0.35f), r.topLeft, r.size, radius)
-                drawRoundRect(color, r.topLeft, r.size, radius, style = Stroke(stroke))
+            val r = g.rect
+            val path = Path().apply {
+                moveTo(g.corners[0].x, g.corners[0].y)
+                for (i in 1..3) lineTo(g.corners[i].x, g.corners[i].y)
+                close()
             }
+            if (t.id == highlightId) drawPath(path, color.copy(alpha = 0.35f * alpha))
+            drawPath(path, color, alpha = alpha, style = Stroke(stroke, join = StrokeJoin.Round))
 
-            // 3D axes for tags with a pose.
-            if (showAxes && t.pose != null) drawAxes(t.pose, min(r.width, r.height))
+            if (showAxes && g.pose != null) drawAxes(g.pose, min(r.width, r.height), alpha)
 
-            // Value above the box, left aligned, ellipsized.
             val labelWidth = max(r.width, minLabelWidth).coerceAtMost(size.width)
             val left = r.left.coerceIn(0f, max(0f, size.width - labelWidth))
+            val maxTextWidth = max(1, (labelWidth - pad * 2).toInt())
+
+            // Value above the box, left aligned, ellipsized; nudged up if it would overlap another label.
             val valueLayout = measurer.measure(
                 text = AnnotatedString(t.label),
-                style = valueStyle,
+                style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium),
                 overflow = TextOverflow.Ellipsis,
                 softWrap = true,
                 maxLines = 1,
-                constraints = Constraints(maxWidth = max(1, (labelWidth - pad * 2).toInt())),
+                constraints = Constraints(maxWidth = maxTextWidth),
             )
-            val valueH = valueLayout.size.height + pad * 2
-            val valueTop = (r.top - gap - valueH).coerceAtLeast(0f)
-            drawRoundRect(
-                Color.Black.copy(alpha = 0.65f),
-                Offset(left, valueTop),
-                Size(valueLayout.size.width + pad * 2, valueH),
-                CornerRadius(4.dp.toPx()),
-            )
-            drawText(valueLayout, topLeft = Offset(left + pad, valueTop + pad))
+            val valueSize = Size(valueLayout.size.width + pad * 2, valueLayout.size.height + pad * 2)
+            var valueTop = r.top - gap - valueSize.height
+            repeat(4) {
+                val candidate = Rect(Offset(left, valueTop), valueSize)
+                if (placed.none { it.overlaps(candidate) }) return@repeat
+                valueTop -= valueSize.height + gap
+            }
+            valueTop = valueTop.coerceAtLeast(0f)
+            val valueRect = Rect(Offset(left, valueTop), valueSize)
+            placed += valueRect
+            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), valueRect.topLeft, valueSize, CornerRadius(4.dp.toPx()))
+            drawText(valueLayout, topLeft = Offset(left + pad, valueTop + pad), alpha = alpha)
 
-            // Encoding type under the box, left aligned.
+            // Encoding type under the box, left aligned; nudged down on overlap.
             val formatLayout = measurer.measure(
                 text = AnnotatedString(t.format),
                 style = TextStyle(color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
-                constraints = Constraints(maxWidth = max(1, (labelWidth - pad * 2).toInt())),
+                constraints = Constraints(maxWidth = maxTextWidth),
             )
-            val formatTop = (r.bottom + gap).coerceAtMost(size.height - formatLayout.size.height - pad * 2)
-            drawRoundRect(
-                Color.Black.copy(alpha = 0.65f),
-                Offset(left, formatTop),
-                Size(formatLayout.size.width + pad * 2, formatLayout.size.height + pad * 2),
-                CornerRadius(4.dp.toPx()),
-            )
-            drawText(formatLayout, topLeft = Offset(left + pad, formatTop + pad))
+            val formatSize = Size(formatLayout.size.width + pad * 2, formatLayout.size.height + pad * 2)
+            var formatTop = r.bottom + gap
+            repeat(4) {
+                val candidate = Rect(Offset(left, formatTop), formatSize)
+                if (placed.none { it.overlaps(candidate) }) return@repeat
+                formatTop += formatSize.height + gap
+            }
+            formatTop = formatTop.coerceAtMost(size.height - formatSize.height)
+            val formatRect = Rect(Offset(left, formatTop), formatSize)
+            placed += formatRect
+            drawRoundRect(Color.Black.copy(alpha = 0.65f * alpha), formatRect.topLeft, formatSize, CornerRadius(4.dp.toPx()))
+            drawText(formatLayout, topLeft = Offset(left + pad, formatTop + pad), alpha = alpha)
         }
     }
 }
 
 /** Draws red/green/blue X/Y/Z arrows from the tag center, back to front, with a gray hub. */
-private fun DrawScope.drawAxes(pose: ViewPose, tagSize: Float) {
+private fun DrawScope.drawAxes(pose: ViewPose, tagSize: Float, alpha: Float) {
     val shaft = (tagSize * 0.07f).coerceIn(3.dp.toPx(), 14.dp.toPx())
     val hubRadius = shaft * 1.35f
     var hubDrawn = false
     for (tip in pose.tips.sortedByDescending { it.depth }) {
         if (!hubDrawn && tip.depth < pose.originDepth) {
-            drawHub(pose.origin, hubRadius)
+            drawHub(pose.origin, hubRadius, alpha)
             hubDrawn = true
         }
-        drawArrow(pose.origin, tip.point, AxisColors[tip.axis], shaft)
+        drawArrow(pose.origin, tip.point, AxisColors[tip.axis].copy(alpha = alpha), shaft)
     }
-    if (!hubDrawn) drawHub(pose.origin, hubRadius)
+    if (!hubDrawn) drawHub(pose.origin, hubRadius, alpha)
 }
 
-private fun DrawScope.drawHub(center: Offset, radius: Float) {
+private fun DrawScope.drawHub(center: Offset, radius: Float, alpha: Float) {
     drawCircle(
+        alpha = alpha,
         brush = Brush.radialGradient(
             colors = listOf(Color(0xFFE0E0E0), Color(0xFF8A8A8A), Color(0xFF555555)),
             center = center - Offset(radius * 0.35f, radius * 0.35f),
@@ -272,7 +198,7 @@ private fun DrawScope.drawHub(center: Offset, radius: Float) {
         radius = radius,
         center = center,
     )
-    drawCircle(Color(0xFF2A2A2A), radius, center, style = Stroke(1.5.dp.toPx()))
+    drawCircle(Color(0xFF2A2A2A), radius, center, alpha = alpha, style = Stroke(1.5.dp.toPx()))
 }
 
 private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, width: Float) {
@@ -284,8 +210,8 @@ private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, width: F
     val headLen = min(len * 0.38f, width * 4.2f)
     val headHalf = width * 1.7f
     val base = to - u * headLen
-    val dark = lerpColor(color, Color.Black, 0.5f)
-    val light = lerpColor(color, Color.White, 0.5f)
+    val dark = lerpColor(color, Color.Black.copy(alpha = color.alpha), 0.5f)
+    val light = lerpColor(color, Color.White.copy(alpha = color.alpha), 0.5f)
     val outline = 1.5.dp.toPx()
 
     // Shaft: dark outline, body, highlight stripe for a rounded look.

@@ -57,6 +57,7 @@ data class AppSettings(
     val fiducialsEnabled: Boolean = true,
     val fiducialFamilies: Set<String> = setOf("APRILTAG_36H11", "ARUCO_4X4_50"),
     val showAxes: Boolean = true,
+    val stabilize: Boolean = false,
 )
 
 class SettingsRepository(context: Context) {
@@ -86,6 +87,7 @@ class SettingsRepository(context: Context) {
             fiducialsEnabled = prefs.getBoolean("fiducials_enabled", d.fiducialsEnabled),
             fiducialFamilies = prefs.getStringSet("fiducial_families", null)?.toSet() ?: d.fiducialFamilies,
             showAxes = prefs.getBoolean("show_axes", d.showAxes),
+            stabilize = prefs.getBoolean("stabilize", d.stabilize),
         )
     }
 
@@ -104,6 +106,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("fiducials_enabled", s.fiducialsEnabled)
             .putStringSet("fiducial_families", s.fiducialFamilies)
             .putBoolean("show_axes", s.showAxes)
+            .putBoolean("stabilize", s.stabilize)
             .apply()
     }
 

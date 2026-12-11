@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Anchor
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CopyAll
 import androidx.compose.material.icons.outlined.DeleteSweep
@@ -90,6 +91,9 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
             SwitchRow(Icons.Outlined.OpenInBrowser, "Open websites automatically", "Fast mode: open scanned URLs right away", s.autoOpenUrl) { v -> update { it.copy(autoOpenUrl = v) } }
 
             Header("VR mode")
+            SwitchRow(Icons.Outlined.Anchor, "Stabilize boxes", "Steadier AR boxes that follow motion more slowly. Also on the scan screen.", s.stabilize) { v ->
+                update { it.copy(stabilize = v) }
+            }
             SwitchRow(Icons.Outlined.TouchApp, "Save tapped codes to history", "Codes you tap or long-press are added to History", s.saveVrTaps) { v -> update { it.copy(saveVrTaps = v) } }
             ActionRow(
                 Icons.Outlined.DeleteSweep,
