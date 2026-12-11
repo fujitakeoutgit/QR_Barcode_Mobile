@@ -1,0 +1,144 @@
+package com.qrbarcode.mobile.ui.scan
+
+import android.hardware.camera2.CameraCharacteristics
+import android.util.Log
+import android.util.Size
+import androidx.camera.camera2.interop.Camera2CameraInfo
+import androidx.camera.camera2.interop.ExperimentalCamera2Interop
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.qrbarcode.mobile.data.FiducialFamily
+import com.qrbarcode.mobile.scan.CodeAnalyzer
+import com.qrbarcode.mobile.scan.FiducialDetector
+import com.qrbarcode.mobile.scan.FrameResult
+import java.util.concurrent.Executors
+
+/**
+ * Camera preview + frame analysis. The camera is bound to the current navigation entry's
+ * lifecycle, so it closes as soon as another screen is shown.
+ */
+@Composable
+fun CameraPreview(
+    modifier: Modifier,
+    torchOn: Boolean,
+    fiducialFamilies: List<FiducialFamily>,
+    onCamera: (Camera?) -> Unit,
+    onFrame: (FrameResult) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestOnFrame by rememberUpdatedState(onFrame)
+    val latestOnCamera by rememberUpdatedState(onCamera)
+    var camera by remember { mutableStateOf<Camera?>(null) }
+
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+    val scanner = remember { BarcodeScanning.getClient() }
+    val analyzer = remember { CodeAnalyzer(scanner) { latestOnFrame(it) } }
+
+    SideEffect { analyzer.families = fiducialFamilies }
+
+    DisposableEffect(lifecycleOwner) {
+        val executor = Executors.newSingleThreadExecutor()
+        val future = ProcessCameraProvider.getInstance(context)
+        var provider: ProcessCameraProvider? = null
+        var disposed = false
+
+        future.addListener({
+            if (disposed) return@addListener
+            val p = try {
+                future.get()
+            } catch (e: Exception) {
+                Log.e("CameraPreview", "Camera provider unavailable", e)
+                return@addListener
+            }
+            provider = p
+            val aspect = AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY
+            val preview = Preview.Builder()
+                .setResolutionSelector(ResolutionSelector.Builder().setAspectRatioStrategy(aspect).build())
+                .build()
+            preview.setSurfaceProvider(previewView.surfaceProvider)
+            val analysis = ImageAnalysis.Builder()
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(aspect)
+                        .setResolutionStrategy(
+                            ResolutionStrategy(Size(1280, 960), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                        )
+                        .build()
+                )
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+            analysis.setAnalyzer(executor, analyzer)
+            try {
+                p.unbindAll()
+                val cam = p.bindToLifecycle(lifecycleOwner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
+                analyzer.focalRatio = focalRatio(cam) ?: FiducialDetector.DEFAULT_FOCAL_RATIO
+                camera = cam
+                latestOnCamera(cam)
+            } catch (e: Exception) {
+                Log.e("CameraPreview", "Could not bind camera", e)
+            }
+        }, ContextCompat.getMainExecutor(context))
+
+        onDispose {
+            disposed = true
+            provider?.unbindAll()
+            camera = null
+            latestOnCamera(null)
+            executor.execute { analyzer.releaseNative() }
+            executor.shutdown()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            analyzer.release()
+            scanner.close()
+        }
+    }
+
+    LaunchedEffect(camera, torchOn) {
+        camera?.let { if (it.cameraInfo.hasFlashUnit()) it.cameraControl.enableTorch(torchOn) }
+    }
+
+    AndroidView(factory = { previewView }, modifier = modifier)
+}
+
+/** Focal length divided by the sensor's long side, used for tag pose estimation. */
+@androidx.annotation.OptIn(ExperimentalCamera2Interop::class)
+private fun focalRatio(camera: Camera): Double? = try {
+    val info = Camera2CameraInfo.from(camera.cameraInfo)
+    val focal = info.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+    val size = info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+    if (focal == null || size == null || focal <= 0f) null
+    else (focal / maxOf(size.width, size.height)).toDouble().takeIf { it in 0.3..3.0 }
+} catch (e: Exception) {
+    null
+}

@@ -1,0 +1,81 @@
+package com.qrbarcode.mobile.scan
+
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import com.google.mlkit.vision.barcode.BarcodeScanner
+import com.google.mlkit.vision.common.InputImage
+import com.qrbarcode.mobile.data.FiducialFamily
+import com.qrbarcode.mobile.util.OpenCvState
+
+/**
+ * Runs ML Kit (QR + barcodes) and OpenCV (fiducial tags) on each camera frame.
+ * [onResult] is invoked on the main thread.
+ */
+class CodeAnalyzer(
+    private val scanner: BarcodeScanner,
+    private val onResult: (FrameResult) -> Unit,
+) : ImageAnalysis.Analyzer {
+    @Volatile
+    var families: List<FiducialFamily> = emptyList()
+
+    @Volatile
+    var focalRatio: Double = FiducialDetector.DEFAULT_FOCAL_RATIO
+
+    @Volatile
+    var closed = false
+
+    private val fiducials = FiducialDetector()
+
+    @androidx.annotation.OptIn(ExperimentalGetImage::class)
+    override fun analyze(imageProxy: ImageProxy) {
+        val media = imageProxy.image
+        if (closed || media == null) {
+            imageProxy.close()
+            return
+        }
+        val rotation = imageProxy.imageInfo.rotationDegrees
+        val upW = if (rotation % 180 == 0) imageProxy.width else imageProxy.height
+        val upH = if (rotation % 180 == 0) imageProxy.height else imageProxy.width
+
+        val fams = families
+        val useFiducials = fams.isNotEmpty() && OpenCvState.ready
+        if (useFiducials) {
+            try {
+                fiducials.loadFrame(imageProxy.planes[0], imageProxy.width, imageProxy.height)
+            } catch (t: Throwable) {
+                // ignore; this frame just won't have tags
+            }
+        }
+
+        // ML Kit works asynchronously while OpenCV runs on this thread.
+        val task = scanner.process(InputImage.fromMediaImage(media, rotation))
+
+        val tags = if (useFiducials) {
+            try {
+                fiducials.detect(fams, rotation, focalRatio)
+            } catch (t: Throwable) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+
+        task.addOnSuccessListener { barcodes ->
+            if (!closed) onResult(FrameResult(barcodes.mapNotNull { it.toDetection() } + tags, upW, upH))
+        }.addOnFailureListener {
+            if (!closed) onResult(FrameResult(tags, upW, upH))
+        }.addOnCompleteListener {
+            imageProxy.close()
+        }
+    }
+
+    fun release() {
+        closed = true
+    }
+
+    /** Frees native buffers. Call on the analysis thread once no more frames will arrive. */
+    fun releaseNative() {
+        fiducials.release()
+    }
+}
