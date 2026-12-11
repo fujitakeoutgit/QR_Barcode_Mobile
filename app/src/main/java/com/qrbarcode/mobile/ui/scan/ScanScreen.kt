@@ -11,16 +11,21 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
+import androidx.camera.core.ZoomState
+import androidx.lifecycle.Observer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,24 +35,27 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.FlashOff
 import androidx.compose.material.icons.outlined.FlashOn
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.ZoomIn
+import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material.icons.outlined.ViewInAr
-import androidx.compose.material3.BottomSheetScaffold
 import androidx.compose.material3.Button
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberBottomSheetScaffoldState
-import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,9 +98,13 @@ private fun cameraGranted(context: Context) =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScanScreen(container: AppContainer, onOpenDrawer: () -> Unit, onResult: (Long) -> Unit) {
+fun ScanScreen(
+    container: AppContainer,
+    onOpenDrawer: () -> Unit,
+    onScanImage: () -> Unit,
+    onResult: (Long) -> Unit,
+) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val settings by container.settings.state.collectAsStateWithLifecycle()
     val found by container.session.items.collectAsStateWithLifecycle()
     val isVr = settings.scanMode == ScanMode.VR
@@ -122,35 +134,80 @@ fun ScanScreen(container: AppContainer, onOpenDrawer: () -> Unit, onResult: (Lon
     var torchOn by remember { mutableStateOf(false) }
     val hasFlash = camera?.cameraInfo?.hasFlashUnit() == true
 
-    val sheetState = rememberStandardBottomSheetState(
-        initialValue = SheetValue.PartiallyExpanded,
-        skipHiddenState = true,
-    )
-    val scaffoldState = rememberBottomSheetScaffoldState(bottomSheetState = sheetState)
-    val trayExpanded = sheetState.currentValue == SheetValue.Expanded
+    var trayExpanded by rememberSaveable { mutableStateOf(false) }
     val showTray = isVr && hasPermission
-    LaunchedEffect(showTray) { if (!showTray) sheetState.partialExpand() }
-    BackHandler(enabled = showTray && trayExpanded) { scope.launch { sheetState.partialExpand() } }
+    LaunchedEffect(showTray) { if (!showTray) trayExpanded = false }
+    BackHandler(enabled = showTray && trayExpanded) { trayExpanded = false }
 
     val families = remember(settings.fiducialsEnabled, settings.fiducialFamilies) {
         if (settings.fiducialsEnabled) FiducialFamily.entries.filter { it.name in settings.fiducialFamilies } else emptyList()
     }
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
-    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-        BottomSheetScaffold(
-            modifier = Modifier.navigationBarsPadding(),
-            scaffoldState = scaffoldState,
-            sheetPeekHeight = if (showTray) TrayPeekHeight else 0.dp,
-            sheetSwipeEnabled = showTray,
-            sheetDragHandle = null,
-            sheetContainerColor = MaterialTheme.colorScheme.surface,
-            sheetShadowElevation = 8.dp,
-            sheetContent = {
+    Scaffold(
+        // Insets are handled below so the tray can sit right above the navigation bar.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = Color.Black,
+        topBar = {
+            CenterAlignedTopAppBar(
+                title = { Text("Scan") },
+                navigationIcon = {
+                    Row {
+                        MenuButton(onOpenDrawer)
+                        IconButton(onClick = onScanImage) {
+                            Icon(Icons.Outlined.Image, contentDescription = "Scan an image")
+                        }
+                    }
+                },
+                actions = {
+                    if (hasFlash) {
+                        IconButton(onClick = { torchOn = !torchOn }) {
+                            Icon(
+                                if (torchOn) Icons.Outlined.FlashOn else Icons.Outlined.FlashOff,
+                                contentDescription = "Flashlight",
+                            )
+                        }
+                    }
+                    ModeToggle(settings.scanMode) {
+                        container.settings.update {
+                            it.copy(scanMode = if (it.scanMode == ScanMode.FAST) ScanMode.VR else ScanMode.FAST)
+                        }
+                    }
+                },
+                colors = appBarColors(),
+            )
+        },
+    ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(top = padding.calculateTopPadding())
+                .background(Color.Black)
+        ) {
+            if (hasPermission) {
+                ScannerArea(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        // Leave room for the tray handle (VR) and the system navigation bar.
+                        .padding(bottom = navBarBottom + if (showTray) TrayPeekHeight else 0.dp),
+                    container = container,
+                    settings = settings,
+                    families = families,
+                    isVr = isVr,
+                    torchOn = torchOn,
+                    camera = camera,
+                    onCamera = {
+                        camera = it
+                        if (it == null) torchOn = false
+                    },
+                    onResult = onResult,
+                )
                 if (showTray) {
                     FoundTray(
+                        modifier = Modifier.align(Alignment.BottomCenter),
                         items = found,
                         expanded = trayExpanded,
-                        onToggle = { scope.launch { if (trayExpanded) sheetState.partialExpand() else sheetState.expand() } },
+                        onExpandedChange = { trayExpanded = it },
                         onOpen = { code ->
                             val rec = container.history.addTransient(code.value, code.format, "vr")
                             onResult(rec.id)
@@ -166,67 +223,20 @@ fun ScanScreen(container: AppContainer, onOpenDrawer: () -> Unit, onResult: (Lon
                         },
                         onClear = {
                             container.session.clear()
-                            scope.launch { sheetState.partialExpand() }
+                            trayExpanded = false
                         },
                     )
-                } else {
-                    Spacer(Modifier.height(1.dp))
                 }
-            },
-            topBar = {
-                CenterAlignedTopAppBar(
-                    title = { Text("Scan") },
-                    navigationIcon = { MenuButton(onOpenDrawer) },
-                    actions = {
-                        if (hasFlash) {
-                            IconButton(onClick = { torchOn = !torchOn }) {
-                                Icon(
-                                    if (torchOn) Icons.Outlined.FlashOn else Icons.Outlined.FlashOff,
-                                    contentDescription = "Flashlight",
-                                )
-                            }
-                        }
-                        ModeToggle(settings.scanMode) {
-                            container.settings.update {
-                                it.copy(scanMode = if (it.scanMode == ScanMode.FAST) ScanMode.VR else ScanMode.FAST)
-                            }
-                        }
+            } else {
+                PermissionPrompt(
+                    onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                    onOpenSettings = {
+                        Actions.start(
+                            context,
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
+                        )
                     },
-                    colors = appBarColors(),
                 )
-            },
-        ) { padding ->
-            Box(
-                Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-                    .background(Color.Black)
-            ) {
-                if (hasPermission) {
-                    ScannerArea(
-                        container = container,
-                        settings = settings,
-                        families = families,
-                        isVr = isVr,
-                        torchOn = torchOn,
-                        camera = camera,
-                        onCamera = {
-                            camera = it
-                            if (it == null) torchOn = false
-                        },
-                        onResult = onResult,
-                    )
-                } else {
-                    PermissionPrompt(
-                        onRequest = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                        onOpenSettings = {
-                            Actions.start(
-                                context,
-                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)),
-                            )
-                        },
-                    )
-                }
             }
         }
     }
@@ -234,6 +244,7 @@ fun ScanScreen(container: AppContainer, onOpenDrawer: () -> Unit, onResult: (Lon
 
 @Composable
 private fun ScannerArea(
+    modifier: Modifier,
     container: AppContainer,
     settings: AppSettings,
     families: List<FiducialFamily>,
@@ -253,6 +264,21 @@ private fun ScannerArea(
     val currentSettings by rememberUpdatedState(settings)
     val currentVr by rememberUpdatedState(isVr)
     val currentCamera by rememberUpdatedState(camera)
+
+    // Keep the slider in sync with pinch-zoom and camera changes.
+    var linearZoom by remember { mutableFloatStateOf(0f) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(camera, lifecycleOwner) {
+        val live = camera?.cameraInfo?.zoomState
+        val observer = Observer<ZoomState> { linearZoom = it.linearZoom }
+        live?.observe(lifecycleOwner, observer)
+        onDispose { live?.removeObserver(observer) }
+    }
+    fun setZoom(value: Float) {
+        val v = value.coerceIn(0f, 1f)
+        linearZoom = v
+        currentCamera?.cameraControl?.setLinearZoom(v)
+    }
 
     LaunchedEffect(isVr) { tracked = emptyList() }
     LaunchedEffect(highlightId) {
@@ -279,6 +305,7 @@ private fun ScannerArea(
         val now = SystemClock.uptimeMillis()
         if (currentVr) {
             tracked = Tracker.update(tracked, frame, viewSize, now)
+            // Only VR mode fills the session "found" tray. Fast mode goes straight to History.
             for (d in frame.detections) {
                 if (container.session.add(d.value, d.format) && currentSettings.vibrate) container.feedback.vibrate(25)
             }
@@ -310,8 +337,7 @@ private fun ScannerArea(
     }
 
     Box(
-        Modifier
-            .fillMaxSize()
+        modifier
             .onSizeChanged { viewSize = it }
             .pointerInput(Unit) {
                 // Pinch to zoom.
@@ -346,8 +372,41 @@ private fun ScannerArea(
         }
         HintPill(
             text = if (isVr) "Tap a code to open / copy · long-press to copy" else "Point the camera at a QR code or barcode",
-            modifier = Modifier.align(if (isVr) Alignment.TopCenter else Alignment.BottomCenter).padding(12.dp),
+            modifier = Modifier.align(Alignment.TopCenter).padding(12.dp),
         )
+        ZoomBar(
+            value = linearZoom,
+            onChange = { setZoom(it) },
+            modifier = Modifier.align(Alignment.BottomCenter),
+        )
+    }
+}
+
+@Composable
+private fun ZoomBar(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconButton(onClick = { onChange(value - 0.1f) }) {
+            Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", tint = Color.White)
+        }
+        Slider(
+            value = value,
+            onValueChange = onChange,
+            valueRange = 0f..1f,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = Color.White,
+                inactiveTrackColor = Color.White.copy(alpha = 0.35f),
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = { onChange(value + 0.1f) }) {
+            Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = Color.White)
+        }
     }
 }
 

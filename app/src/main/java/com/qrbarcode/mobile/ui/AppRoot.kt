@@ -207,7 +207,12 @@ fun AppRoot(container: AppContainer) {
     ) {
         NavHost(navController = nav, startDestination = Routes.SCAN) {
             composable(Routes.SCAN) {
-                ScanScreen(container, openDrawer, onResult = openResult)
+                ScanScreen(
+                    container = container,
+                    onOpenDrawer = openDrawer,
+                    onScanImage = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    onResult = openResult,
+                )
             }
             composable(Routes.RESULT, arguments = listOf(navArgument("id") { type = NavType.LongType })) { e ->
                 ResultScreen(container, id = e.arguments?.getLong("id") ?: 0L, onBack = { nav.popBackStack() })

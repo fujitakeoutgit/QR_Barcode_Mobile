@@ -1,6 +1,18 @@
 package com.qrbarcode.mobile.ui.scan
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,90 +57,126 @@ import com.qrbarcode.mobile.util.Formats
 
 val TrayPeekHeight = 64.dp
 
-/** Bottom tray listing every unique code found in VR mode this session. */
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Bottom tray listing every unique code found in VR mode this session.
+ * Collapsed it shows only the chevron handle; swipe the handle up (or tap it) to open.
+ */
 @Composable
 fun FoundTray(
     items: List<FoundCode>,
     expanded: Boolean,
-    onToggle: () -> Unit,
+    onExpandedChange: (Boolean) -> Unit,
     onOpen: (FoundCode) -> Unit,
     onCopy: (FoundCode) -> Unit,
     onCopyAll: () -> Unit,
     onSaveAll: () -> Unit,
     onClear: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val maxListHeight = (LocalConfiguration.current.screenHeightDp * 0.5f).dp
-    Column(Modifier.fillMaxWidth()) {
-        // Handle: chevron + count. Tap or swipe up to open.
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .height(TrayPeekHeight)
-                .clickable(onClick = onToggle),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
-                contentDescription = if (expanded) "Hide found codes" else "Show found codes",
-                modifier = Modifier.size(30.dp),
-            )
-            Text(
-                when (items.size) {
-                    0 -> "No codes found yet"
-                    1 -> "1 code found"
-                    else -> "${items.size} codes found"
-                },
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
-        HorizontalDivider()
+    val currentExpanded by rememberUpdatedState(expanded)
+    val currentOnExpandedChange by rememberUpdatedState(onExpandedChange)
 
-        if (items.isEmpty()) {
-            Text(
-                "Point the camera at QR codes, barcodes or fiducial tags. Every unique code is collected here.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(24.dp),
-            )
-        } else {
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxListHeight)) {
-                items(items, key = { it.key }) { code ->
-                    FoundRow(code, onClick = { onOpen(code) }, onLongClick = { onCopy(code) }, onCopy = { onCopy(code) })
-                    HorizontalDivider(Modifier.padding(start = 60.dp))
-                }
-            }
-        }
-
-        HorizontalDivider()
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            OutlinedButton(onClick = onCopyAll, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Copy all", maxLines = 1)
-            }
-            OutlinedButton(onClick = onSaveAll, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
-                Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Save all", maxLines = 1)
-            }
-            Button(
-                onClick = onClear,
-                enabled = items.isNotEmpty(),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError,
-                ),
-                modifier = Modifier.weight(1f),
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 8.dp,
+    ) {
+        // Padding for the system navigation bar is inside the surface, so the tray's
+        // background runs behind the bar while its content stays above it.
+        Column(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .height(TrayPeekHeight)
+                    .pointerInput(Unit) {
+                        val threshold = 24.dp.toPx()
+                        var total = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { total = 0f },
+                            onDragEnd = {
+                                if (total < -threshold && !currentExpanded) currentOnExpandedChange(true)
+                                if (total > threshold && currentExpanded) currentOnExpandedChange(false)
+                            },
+                        ) { change, dragAmount ->
+                            change.consume()
+                            total += dragAmount
+                        }
+                    }
+                    .clickable { onExpandedChange(!expanded) },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center,
             ) {
-                Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Clear", maxLines = 1)
+                Icon(
+                    if (expanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                    contentDescription = if (expanded) "Hide found codes" else "Show found codes",
+                    modifier = Modifier.size(30.dp),
+                )
+                Text(
+                    when (items.size) {
+                        0 -> "No codes found yet"
+                        1 -> "1 code found"
+                        else -> "${items.size} codes found"
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                )
+            }
+
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut(),
+            ) {
+                Column(Modifier.fillMaxWidth()) {
+                    HorizontalDivider()
+                    if (items.isEmpty()) {
+                        Text(
+                            "Point the camera at QR codes, barcodes or fiducial tags. Every unique code is collected here.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(24.dp),
+                        )
+                    } else {
+                        LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxListHeight)) {
+                            items(items, key = { it.key }) { code ->
+                                FoundRow(code, onClick = { onOpen(code) }, onLongClick = { onCopy(code) }, onCopy = { onCopy(code) })
+                                HorizontalDivider(Modifier.padding(start = 60.dp))
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(onClick = onCopyAll, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.ContentCopy, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Copy all", maxLines = 1)
+                        }
+                        OutlinedButton(onClick = onSaveAll, enabled = items.isNotEmpty(), modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Outlined.Save, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save all", maxLines = 1)
+                        }
+                        Button(
+                            onClick = onClear,
+                            enabled = items.isNotEmpty(),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.error,
+                                contentColor = MaterialTheme.colorScheme.onError,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Outlined.DeleteSweep, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Clear", maxLines = 1)
+                        }
+                    }
+                }
             }
         }
     }
