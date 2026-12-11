@@ -13,7 +13,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.ZoomState
 import androidx.lifecycle.Observer
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.graphics.StrokeCap
+import com.qrbarcode.mobile.ui.common.StabilizeIcons
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -31,7 +36,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Anchor
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.FlashOff
@@ -42,8 +46,6 @@ import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.Button
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -155,7 +157,14 @@ fun ScanScreen(
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("Scan") },
-                navigationIcon = { MenuButton(onOpenDrawer) },
+                navigationIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        MenuButton(onOpenDrawer)
+                        IconButton(onClick = onScanImage) {
+                            Icon(Icons.Outlined.Image, contentDescription = "Scan an image")
+                        }
+                    }
+                },
                 actions = {
                     if (hasFlash) {
                         IconButton(onClick = { torchOn = !torchOn }) {
@@ -198,7 +207,6 @@ fun ScanScreen(
                         if (it == null) torchOn = false
                     },
                     onResult = onResult,
-                    onScanImage = onScanImage,
                 )
                 if (showTray) {
                     FoundTray(
@@ -251,7 +259,6 @@ private fun ScannerArea(
     camera: Camera?,
     onCamera: (Camera?) -> Unit,
     onResult: (Long) -> Unit,
-    onScanImage: () -> Unit,
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -378,7 +385,6 @@ private fun ScannerArea(
         ZoomBar(
             value = linearZoom,
             onChange = { setZoom(it) },
-            onScanImage = onScanImage,
             stabilize = settings.stabilize,
             onStabilizeChange = { on ->
                 container.settings.update { it.copy(stabilize = on) }
@@ -393,7 +399,6 @@ private fun ScannerArea(
 private fun ZoomBar(
     value: Float,
     onChange: (Float) -> Unit,
-    onScanImage: () -> Unit,
     stabilize: Boolean,
     onStabilizeChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
@@ -401,42 +406,66 @@ private fun ZoomBar(
     Row(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 20.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = { onChange(value - 0.1f) }) {
             Icon(Icons.Outlined.ZoomOut, contentDescription = "Zoom out", tint = Color.White)
         }
-        Slider(
-            value = value,
-            onValueChange = onChange,
-            valueRange = 0f..1f,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = Color.White,
-                inactiveTrackColor = Color.White.copy(alpha = 0.35f),
-            ),
-            modifier = Modifier.weight(1f),
-        )
+        ThinSlider(value = value, onChange = onChange, modifier = Modifier.weight(1f))
         IconButton(onClick = { onChange(value + 0.1f) }) {
             Icon(Icons.Outlined.ZoomIn, contentDescription = "Zoom in", tint = Color.White)
-        }
-        IconButton(onClick = onScanImage) {
-            Icon(Icons.Outlined.Image, contentDescription = "Scan an image", tint = Color.White)
         }
         IconToggleButton(
             checked = stabilize,
             onCheckedChange = onStabilizeChange,
             colors = IconButtonDefaults.iconToggleButtonColors(
                 contentColor = Color.White,
-                checkedContentColor = Color.Black,
-                checkedContainerColor = Color.White,
+                checkedContentColor = Color.White,
             ),
         ) {
-            Icon(Icons.Outlined.Anchor, contentDescription = if (stabilize) "Stabilize on" else "Stabilize off")
+            Icon(
+                if (stabilize) StabilizeIcons.On else StabilizeIcons.Off,
+                contentDescription = if (stabilize) "Stabilize on" else "Stabilize off",
+            )
         }
     }
 }
+
+/** A thin line slider with a small round thumb. */
+@Composable
+private fun ThinSlider(value: Float, onChange: (Float) -> Unit, modifier: Modifier = Modifier) {
+    val change by rememberUpdatedState(onChange)
+    Canvas(
+        modifier
+            .height(36.dp)
+            .pointerInput(Unit) {
+                val pad = ThumbRadius.toPx()
+                detectTapGestures { p -> change(((p.x - pad) / (size.width - pad * 2)).coerceIn(0f, 1f)) }
+            }
+            .pointerInput(Unit) {
+                val pad = ThumbRadius.toPx()
+                fun toValue(x: Float) = ((x - pad) / (size.width - pad * 2)).coerceIn(0f, 1f)
+                detectHorizontalDragGestures(
+                    onDragStart = { p -> change(toValue(p.x)) },
+                ) { input, _ ->
+                    input.consume()
+                    change(toValue(input.position.x))
+                }
+            }
+    ) {
+        val pad = ThumbRadius.toPx()
+        val y = size.height / 2f
+        val x = pad + (size.width - pad * 2) * value.coerceIn(0f, 1f)
+        val track = 2.dp.toPx()
+        drawLine(Color.White.copy(alpha = 0.4f), Offset(pad, y), Offset(size.width - pad, y), track, StrokeCap.Round)
+        drawLine(Color.White, Offset(pad, y), Offset(x, y), track, StrokeCap.Round)
+        drawCircle(Color.Black.copy(alpha = 0.25f), pad + 1.dp.toPx(), Offset(x, y))
+        drawCircle(Color.White, pad, Offset(x, y))
+    }
+}
+
+private val ThumbRadius = 7.dp
 
 @Composable
 private fun HintPill(text: String, modifier: Modifier = Modifier) {

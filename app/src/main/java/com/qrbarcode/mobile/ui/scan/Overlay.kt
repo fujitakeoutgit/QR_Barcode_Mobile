@@ -112,13 +112,24 @@ fun VrOverlay(
                 else -> BoxColor
             }
             val r = g.rect
-            val path = Path().apply {
-                moveTo(g.corners[0].x, g.corners[0].y)
-                for (i in 1..3) lineTo(g.corners[i].x, g.corners[i].y)
-                close()
+            val line = g.line
+            if (line != null) {
+                // 1D barcode: a line through the bars instead of a box.
+                val (a, b) = line
+                if (t.id == highlightId) {
+                    drawLine(color.copy(alpha = 0.35f * alpha), a, b, strokeWidth = stroke * 5, cap = StrokeCap.Round)
+                }
+                drawLine(Color.Black.copy(alpha = 0.45f * alpha), a, b, strokeWidth = stroke + 2.dp.toPx(), cap = StrokeCap.Round)
+                drawLine(color, a, b, strokeWidth = stroke, cap = StrokeCap.Round, alpha = alpha)
+            } else {
+                val path = Path().apply {
+                    moveTo(g.corners[0].x, g.corners[0].y)
+                    for (i in 1..3) lineTo(g.corners[i].x, g.corners[i].y)
+                    close()
+                }
+                if (t.id == highlightId) drawPath(path, color.copy(alpha = 0.35f * alpha))
+                drawPath(path, color, alpha = alpha, style = Stroke(stroke, join = StrokeJoin.Round))
             }
-            if (t.id == highlightId) drawPath(path, color.copy(alpha = 0.35f * alpha))
-            drawPath(path, color, alpha = alpha, style = Stroke(stroke, join = StrokeJoin.Round))
 
             if (showAxes && g.pose != null) drawAxes(g.pose, min(r.width, r.height), alpha)
 

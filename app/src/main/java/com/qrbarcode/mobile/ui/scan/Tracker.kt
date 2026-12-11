@@ -5,10 +5,13 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntSize
 import com.qrbarcode.mobile.data.ContentParser
 import com.qrbarcode.mobile.data.FiducialFamily
+import com.qrbarcode.mobile.data.Formats1D
 import com.qrbarcode.mobile.data.UrlContent
+import com.qrbarcode.mobile.scan.Detection
 import com.qrbarcode.mobile.scan.FrameResult
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.max
 
 /**
  * One Euro filter (Casiez et al.): smooths heavily when a value moves slowly (no jitter)
@@ -49,8 +52,11 @@ class OneEuroFilter(private val minCutoff: Double, private val beta: Double, pri
 /** Geometry of a tracked code at one instant, in view pixels. */
 class TrackedGeometry(
     val corners: List<Offset>,
+    /** Bounds of what is drawn: the box, or the scan line for 1D barcodes. */
     val rect: Rect,
     val pose: ViewPose?,
+    /** For 1D barcodes, a line through the middle of the bars, along the reading direction. */
+    val line: Pair<Offset, Offset>? = null,
 )
 
 data class ViewTip(val axis: Int, val point: Offset, val depth: Float)
@@ -59,13 +65,32 @@ data class ViewPose(val origin: Offset, val originDepth: Float, val tips: List<V
 /** One code followed across frames. */
 class Track(
     val id: Long,
-    val value: String,
-    val format: String,
+    value: String,
+    format: String,
     private val stabilize: Boolean,
 ) {
+    /** The value read most often at this spot so far. */
+    var value = value
+        private set
+    var format = format
+        private set
     val isFiducial = FiducialFamily.fromFormat(format) != null
-    val isUrl = ContentParser.parse(value, format) is UrlContent
-    val label: String get() = if (isFiducial) "ID $value" else value.replace(Regex("\\s+"), " ")
+    val isLinear = format in Formats1D.ONE_D
+    var isUrl = ContentParser.parse(value, format) is UrlContent
+        private set
+    var label: String = makeLabel()
+        private set
+
+    private fun makeLabel() = if (isFiducial) "ID $value" else value.replace(Regex("\\s+"), " ")
+
+    /**
+     * How often each (value, format) was read here. 1D barcodes are sometimes misread as a
+     * different, still valid, number when blurry or at an angle, so the track shows the
+     * most-read value and only counts once that value clearly leads.
+     */
+    private val votes = HashMap<Pair<String, String>, Int>()
+    private var topVotes = 0
+    private var runnerUpVotes = 0
 
     /** Consecutive frames this code was seen in. */
     var hits = 0
@@ -73,8 +98,17 @@ class Track(
     var lastSeenNanos = 0L
         private set
 
-    /** Fiducials must be seen in a few frames in a row before they count; this removes most false positives. */
-    val confirmed: Boolean get() = !isFiducial || hits >= CONFIRM_FRAMES
+    /**
+     * Whether the code counts (is drawn, added to the tray, opened in Fast mode).
+     * Fiducials must be seen in a few frames in a row, which removes most false positives.
+     * 1D barcodes need the same value read a few times and clearly more than any other read.
+     */
+    val confirmed: Boolean
+        get() = when {
+            isFiducial -> hits >= CONFIRM_FRAMES
+            isLinear -> topVotes >= CONFIRM_FRAMES && topVotes >= runnerUpVotes * 2
+            else -> true
+        }
 
     private fun newFilter() = if (stabilize) OneEuroFilter(0.35, 0.002) else OneEuroFilter(1.2, 0.012)
 
@@ -83,9 +117,10 @@ class Track(
     private var poseDepths: FloatArray? = null
     private var poseSeenNanos = 0L
 
-    fun update(corners: List<Offset>, pose: ViewPose?, captureNanos: Long) {
+    fun update(readValue: String, readFormat: String, corners: List<Offset>, pose: ViewPose?, captureNanos: Long) {
         hits = if (captureNanos - lastSeenNanos < RESET_GAP_NANOS) hits + 1 else 1
         lastSeenNanos = captureNanos
+        vote(readValue, readFormat)
         corners.forEachIndexed { i, p ->
             cornerFilters[i * 2].update(p.x.toDouble(), captureNanos)
             cornerFilters[i * 2 + 1].update(p.y.toDouble(), captureNanos)
@@ -102,6 +137,21 @@ class Track(
         }
     }
 
+    private fun vote(readValue: String, readFormat: String) {
+        val key = readValue to readFormat
+        votes[key] = (votes[key] ?: 0) + 1
+        val ranked = votes.entries.sortedByDescending { it.value }
+        topVotes = ranked[0].value
+        runnerUpVotes = ranked.getOrNull(1)?.value ?: 0
+        val (bestValue, bestFormat) = ranked[0].key
+        if (bestValue != value || bestFormat != format) {
+            value = bestValue
+            format = bestFormat
+            isUrl = ContentParser.parse(value, format) is UrlContent
+            label = makeLabel()
+        }
+    }
+
     /**
      * Where the code should be drawn at [nowNanos]. Frames are analyzed a little after they're
      * captured, so unless stabilizing, positions are pushed forward along their velocity to
@@ -114,7 +164,9 @@ class Track(
             (f[i * 2 + 1].value + f[i * 2 + 1].velocity * lead).toFloat(),
         )
         val corners = (0 until 4).map { at(cornerFilters, it) }
-        val rect = Rect(corners.minOf { it.x }, corners.minOf { it.y }, corners.maxOf { it.x }, corners.maxOf { it.y })
+        val line = if (isLinear) scanLine(corners) else null
+        val pts = line?.toList() ?: corners
+        val rect = Rect(pts.minOf { it.x }, pts.minOf { it.y }, pts.maxOf { it.x }, pts.maxOf { it.y })
         val pf = poseFilters
         val depths = poseDepths
         val pose = if (pf != null && depths != null && lastSeenNanos - poseSeenNanos < RESET_GAP_NANOS) {
@@ -126,7 +178,17 @@ class Track(
         } else {
             null
         }
-        return TrackedGeometry(corners, rect, pose)
+        return TrackedGeometry(corners, rect, pose, line)
+    }
+
+    /** The longer of the two center lines of the quad: for a 1D barcode, that runs across the bars. */
+    private fun scanLine(c: List<Offset>): Pair<Offset, Offset> {
+        fun mid(a: Offset, b: Offset) = Offset((a.x + b.x) / 2f, (a.y + b.y) / 2f)
+        val across = mid(c[0], c[3]) to mid(c[1], c[2])
+        val down = mid(c[0], c[1]) to mid(c[3], c[2])
+        val acrossLen = (across.second - across.first).getDistance()
+        val downLen = (down.second - down.first).getDistance()
+        return if (acrossLen >= downLen) across else down
     }
 
     /** 1 while fresh, fading to 0 as the code goes unseen. */
@@ -148,6 +210,10 @@ class Track(
 
 /** Matches detections to tracks frame by frame. Use from the main thread only. */
 class Tracker {
+    private companion object {
+        const val MIN_MATCH_PX = 48f
+    }
+
     private var nextId = 1L
     val tracks = mutableListOf<Track>()
     var stabilize = false
@@ -165,25 +231,51 @@ class Tracker {
         if (view.width == 0 || view.height == 0 || frame.imageWidth == 0 || frame.imageHeight == 0) return emptyList()
         val mapper = ViewMapper(frame.imageWidth, frame.imageHeight, view.width.toFloat(), view.height.toFloat())
 
-        val unmatched = tracks.toMutableList()
-        val seen = mutableListOf<Track>()
-        for (d in frame.detections) {
+        class Mapped(val d: Detection, val corners: List<Offset>, val pose: ViewPose?, val center: Offset) {
+            var track: Track? = null
+        }
+        val mapped = frame.detections.mapNotNull { d ->
             val corners = d.corners?.takeIf { it.size == 4 }?.map { mapper.map(it) }
                 ?: d.box?.let { mapper.map(it) }?.let { r -> listOf(r.topLeft, r.topRight, r.bottomRight, r.bottomLeft) }
-                ?: continue
+                ?: return@mapNotNull null
             val pose = d.pose?.let { p ->
                 ViewPose(mapper.map(p.origin), p.originDepth, p.tips.map { ViewTip(it.axis, mapper.map(it.point), it.depth) })
             }
             val center = Offset(corners.sumOf { it.x.toDouble() }.toFloat() / 4f, corners.sumOf { it.y.toDouble() }.toFloat() / 4f)
-            val track = unmatched
-                .filter { it.value == d.value && it.format == d.format }
-                .minByOrNull { (it.geometryAt(now).rect.center - center).getDistance() }
-                ?.also { unmatched.remove(it) }
-                ?: Track(nextId++, d.value, d.format, stabilize).also { tracks += it }
-            track.update(corners, pose, now)
-            seen += track
+            Mapped(d, corners, pose, center)
         }
-        return seen
+
+        val unmatched = tracks.toMutableList()
+        fun distance(t: Track, m: Mapped) = (t.geometryAt(now).rect.center - m.center).getDistance()
+
+        // 1) Same value as a track: the nearest such track.
+        for (m in mapped) {
+            m.track = unmatched
+                .filter { it.value == m.d.value && it.format == m.d.format }
+                .minByOrNull { distance(it, m) }
+                ?.also { unmatched.remove(it) }
+        }
+        // 2) A 1D barcode read with a different value where a 1D track already is: most likely a
+        //    misread of that barcode, so it counts as a vote there instead of a new code.
+        for (m in mapped) {
+            if (m.track != null || m.d.format !in Formats1D.ONE_D) continue
+            m.track = unmatched
+                .filter { it.isLinear }
+                .map { it to distance(it, m) }
+                .filter { (t, dist) ->
+                    val r = t.geometryAt(now).rect
+                    dist < max(MIN_MATCH_PX, max(r.width, r.height) * 0.5f)
+                }
+                .minByOrNull { it.second }
+                ?.first
+                ?.also { unmatched.remove(it) }
+        }
+
+        return mapped.map { m ->
+            val track = m.track ?: Track(nextId++, m.d.value, m.d.format, stabilize).also { tracks += it }
+            track.update(m.d.value, m.d.format, m.corners, m.pose, now)
+            track
+        }
     }
 
     /** The confirmed code under [p] at [nowNanos], preferring the smallest when they overlap. */
