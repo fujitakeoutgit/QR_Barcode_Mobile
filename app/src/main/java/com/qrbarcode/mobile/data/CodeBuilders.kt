@@ -6,10 +6,10 @@ import java.time.format.DateTimeFormatter
 /** Builds the text payloads encoded by the Create screens. */
 object CodeBuilders {
     private fun meEscape(s: String) = s
-        .replace("\\", "\\\\").replace(";", "\;").replace(":", "\\:").replace(",", "\\,").replace("\"", "\\\"")
+        .replace("\\", "\\\\").replace(";", "\\;").replace(":", "\\:").replace(",", "\\,").replace("\"", "\\\"")
 
     private fun vEscape(s: String) = s
-        .replace("\\", "\\\\").replace(";", "\;").replace(",", "\\,").replace("\r\n", "\\n").replace("\n", "\\n")
+        .replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\r\n", "\\n").replace("\n", "\\n")
 
     fun vcard(c: MyContact): String = buildString {
         append("BEGIN:VCARD\nVERSION:3.0\n")

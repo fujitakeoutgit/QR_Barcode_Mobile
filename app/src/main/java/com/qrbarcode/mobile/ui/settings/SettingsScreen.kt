@@ -21,10 +21,9 @@ import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material.icons.outlined.ThreeDRotation
+import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material.icons.outlined.TouchApp
 import androidx.compose.material.icons.outlined.Vibration
-import androidx.compose.material.icons.outlined.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.Checkbox
@@ -116,7 +115,7 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
                 FiducialFamily.entries.filter { it.name in s.fiducialFamilies }.joinToString { it.label }.ifEmpty { "None selected" },
                 enabled = s.fiducialsEnabled && OpenCvState.ready,
             ) { familiesDialog = true }
-            SwitchRow(Icons.Outlined.ThreeDRotation, "Show 3D axes", "Draw the tag's orientation as red/green/blue arrows", s.showAxes, enabled = s.fiducialsEnabled) { v ->
+            SwitchRow(Icons.Outlined.ViewInAr, "Show 3D axes", "Draw the tag's orientation as red/green/blue arrows", s.showAxes, enabled = s.fiducialsEnabled) { v ->
                 update { it.copy(showAxes = v) }
             }
 
