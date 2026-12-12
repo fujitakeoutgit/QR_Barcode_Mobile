@@ -28,7 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScanning
+import com.qrbarcode.mobile.scan.barcodeScannerFor
 import com.qrbarcode.mobile.data.FiducialFamily
 import com.qrbarcode.mobile.scan.CodeAnalyzer
 import com.qrbarcode.mobile.scan.FiducialDetector
@@ -44,6 +44,8 @@ fun CameraPreview(
     modifier: Modifier,
     torchOn: Boolean,
     fiducialFamilies: List<FiducialFamily>,
+    /** Barcode format names to read (see BarcodeFormats). */
+    barcodeFormats: Set<String>,
     /** Analyze frames at a higher resolution: reads smaller codes, at a lower frame rate. */
     highRes: Boolean,
     /** Ask for a frame snapshot when a frame has more codes than this (MAX_VALUE: never). */
@@ -63,8 +65,7 @@ fun CameraPreview(
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
         }
     }
-    val scanner = remember { BarcodeScanning.getClient() }
-    val analyzer = remember { CodeAnalyzer(scanner) { latestOnFrame(it) } }
+    val analyzer = remember { CodeAnalyzer { latestOnFrame(it) } }
 
     SideEffect {
         analyzer.families = fiducialFamilies
@@ -78,9 +79,25 @@ fun CameraPreview(
     DisposableEffect(Unit) {
         onDispose {
             analyzer.release()
-            scanner.close()
             executor.execute { analyzer.releaseNative() }
             executor.shutdown()
+        }
+    }
+
+    // A barcode reader for just the enabled formats: fewer formats read faster and misread less.
+    DisposableEffect(barcodeFormats) {
+        val scanner = barcodeScannerFor(barcodeFormats)
+        analyzer.scanner = scanner
+        onDispose {
+            if (analyzer.scanner === scanner) analyzer.scanner = null
+            // Closed on the analysis thread, after any frame still using it.
+            if (scanner != null) {
+                try {
+                    executor.execute { scanner.close() }
+                } catch (e: Exception) {
+                    scanner.close()
+                }
+            }
         }
     }
 

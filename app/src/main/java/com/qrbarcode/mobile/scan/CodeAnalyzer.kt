@@ -20,9 +20,12 @@ import kotlin.math.abs
  * [onResult] is invoked on the main thread.
  */
 class CodeAnalyzer(
-    private val scanner: BarcodeScanner,
     private val onResult: (FrameResult) -> Unit,
 ) : ImageAnalysis.Analyzer {
+    /** The barcode reader for the enabled formats; null when no barcode format is enabled. */
+    @Volatile
+    var scanner: BarcodeScanner? = null
+
     @Volatile
     var families: List<FiducialFamily> = emptyList()
 
@@ -58,7 +61,7 @@ class CodeAnalyzer(
         val upH = if (rotation % 180 == 0) imageProxy.height else imageProxy.width
 
         val fams = families
-        val useFiducials = fams.isNotEmpty() && OpenCvState.ready
+        val useFiducials = fams.isNotEmpty() && (OpenCvState.ready || AprilTagNative.ready)
         if (useFiducials) {
             try {
                 fiducials.loadFrame(imageProxy.planes[0], imageProxy.width, imageProxy.height)
@@ -67,8 +70,12 @@ class CodeAnalyzer(
             }
         }
 
-        // ML Kit works asynchronously while OpenCV runs on this thread.
-        val task = scanner.process(InputImage.fromMediaImage(media, rotation))
+        // ML Kit works asynchronously while tags are detected on this thread.
+        val task = try {
+            scanner?.process(InputImage.fromMediaImage(media, rotation))
+        } catch (t: Throwable) {
+            null // e.g. the reader was just closed for a format change
+        }
 
         val tags = if (useFiducials) {
             try {
@@ -85,7 +92,8 @@ class CodeAnalyzer(
         var snapshot: Bitmap? = null
         val codes = try {
             val found = try {
-                gridSizer.measure(Tasks.await(task).mapNotNull { it.toDetection() }, imageProxy, rotation)
+                if (task == null) emptyList()
+                else gridSizer.measure(Tasks.await(task).mapNotNull { it.toDetection() }, imageProxy, rotation)
             } catch (t: Throwable) {
                 emptyList()
             }

@@ -7,6 +7,8 @@ import com.google.zxing.EncodeHintType
 import com.google.zxing.MultiFormatWriter
 import com.google.zxing.qrcode.decoder.ErrorCorrectionLevel
 import com.qrbarcode.mobile.data.FiducialFamily
+import com.qrbarcode.mobile.data.TagEngine
+import com.qrbarcode.mobile.scan.AprilTagNative
 import org.opencv.android.Utils
 import org.opencv.core.Core
 import org.opencv.core.Mat
@@ -76,11 +78,16 @@ object CodeImage {
 
     fun fiducial(family: FiducialFamily, id: Int): Bitmap {
         require(id in 0 until family.size) { "ID must be between 0 and ${family.size - 1}" }
+        if (family.engine == TagEngine.APRILTAG) {
+            // Drawn from the family's own code table, in the official orientation.
+            return AprilTagNative.render(family.code, id, modulePx = 48)
+                ?: error("AprilTag support is not available on this device")
+        }
         check(OpenCvState.ready) { "OpenCV is not available" }
         val marker = Mat()
         val padded = Mat()
         try {
-            Objdetect.generateImageMarker(Objdetect.getPredefinedDictionary(family.dictionaryId), id, 480, marker, 1)
+            Objdetect.generateImageMarker(Objdetect.getPredefinedDictionary(family.code), id, 480, marker, 1)
             val border = 60
             Core.copyMakeBorder(marker, padded, border, border, border, border, Core.BORDER_CONSTANT, Scalar(255.0))
             val bmp = Bitmap.createBitmap(padded.cols(), padded.rows(), Bitmap.Config.ARGB_8888)

@@ -128,7 +128,12 @@ fun AppRoot(container: AppContainer) {
             scope.launch {
                 scanningImage = true
                 val s = container.settings.state.value
-                val families = if (s.fiducialsEnabled) FiducialFamily.entries.filter { it.name in s.fiducialFamilies } else emptyList()
+                // A single picture can afford every tag family, except error-prone ones not turned on.
+                val families = if (s.fiducialsEnabled) {
+                    FiducialFamily.entries.filter { it.name in s.fiducialFamilies || !it.errorProne }
+                } else {
+                    emptyList()
+                }
                 val found = ImageScanner.scan(context, uri, families)
                 scanningImage = false
                 when (found.size) {

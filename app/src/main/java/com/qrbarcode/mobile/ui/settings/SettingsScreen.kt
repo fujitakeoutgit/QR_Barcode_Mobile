@@ -51,7 +51,9 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.qrbarcode.mobile.AppContainer
 import com.qrbarcode.mobile.BuildConfig
+import com.qrbarcode.mobile.data.BarcodeFormats
 import com.qrbarcode.mobile.data.FiducialFamily
+import com.qrbarcode.mobile.scan.AprilTagNative
 import com.qrbarcode.mobile.data.ThemeMode
 import com.qrbarcode.mobile.ui.common.MenuButton
 import com.qrbarcode.mobile.ui.theme.appBarColors
@@ -66,7 +68,8 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
     val found by container.session.items.collectAsStateWithLifecycle()
     val update = container.settings::update
     var themeDialog by remember { mutableStateOf(false) }
-    var familiesDialog by remember { mutableStateOf(false) }
+    var formatsDialog by remember { mutableStateOf(false) }
+    val tagsAvailable = OpenCvState.ready || AprilTagNative.ready
     var confirmClear by remember { mutableStateOf(false) }
 
     Scaffold(
@@ -105,20 +108,21 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
                 Actions.toast(context, "Found codes cleared")
             }
 
-            Header("Fiducial tags")
-            SwitchRow(
-                Icons.Outlined.ViewInAr,
-                "Detect ArUco / AprilTag",
-                if (OpenCvState.ready) "Scan fiducial markers alongside QR codes and barcodes" else "Not available on this device",
-                s.fiducialsEnabled && OpenCvState.ready,
-                enabled = OpenCvState.ready,
-            ) { v -> update { it.copy(fiducialsEnabled = v) } }
+            Header("Codes & tags")
+            val formatCount = BarcodeFormats.all.count { it.name in s.barcodeFormats }
+            val tagCount = FiducialFamily.entries.count { it.name in s.fiducialFamilies }
             ActionRow(
                 Icons.Outlined.Layers,
-                "Tag families",
-                FiducialFamily.entries.filter { it.name in s.fiducialFamilies }.joinToString { it.label }.ifEmpty { "None selected" },
-                enabled = s.fiducialsEnabled && OpenCvState.ready,
-            ) { familiesDialog = true }
+                "Code formats",
+                "$formatCount barcode formats" + if (s.fiducialsEnabled && tagsAvailable) ", $tagCount tag types" else "",
+            ) { formatsDialog = true }
+            SwitchRow(
+                Icons.Outlined.ViewInAr,
+                "Detect fiducial tags",
+                if (tagsAvailable) "Scan AprilTag and ArUco markers alongside QR codes and barcodes" else "Not available on this device",
+                s.fiducialsEnabled && tagsAvailable,
+                enabled = tagsAvailable,
+            ) { v -> update { it.copy(fiducialsEnabled = v) } }
             SwitchRow(Icons.Outlined.ViewInAr, "Show 3D axes", "Draw the tag's orientation as red/green/blue arrows", s.showAxes, enabled = s.fiducialsEnabled) { v ->
                 update { it.copy(showAxes = v) }
             }
@@ -162,34 +166,8 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
         )
     }
 
-    if (familiesDialog) {
-        AlertDialog(
-            onDismissRequest = { familiesDialog = false },
-            title = { Text("Tag families") },
-            text = {
-                Column {
-                    Text(
-                        "Each extra family costs a little scanning speed.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FiducialFamily.entries.forEach { fam ->
-                        val checked = fam.name in s.fiducialFamilies
-                        val toggle = {
-                            update { st -> st.copy(fiducialFamilies = if (checked) st.fiducialFamilies - fam.name else st.fiducialFamilies + fam.name) }
-                        }
-                        Row(
-                            Modifier.fillMaxWidth().clickable { toggle() },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Checkbox(checked = checked, onCheckedChange = { toggle() })
-                            Text(fam.label)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { familiesDialog = false }) { Text("Done") } },
-        )
+    if (formatsDialog) {
+        FormatsDialog(s, tagsAvailable, update) { formatsDialog = false }
     }
 
     if (confirmClear) {

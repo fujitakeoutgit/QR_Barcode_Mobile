@@ -55,7 +55,9 @@ data class AppSettings(
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val myContact: MyContact? = null,
     val fiducialsEnabled: Boolean = true,
-    val fiducialFamilies: Set<String> = setOf("APRILTAG_36H11", "ARUCO_4X4_50"),
+    val fiducialFamilies: Set<String> = FiducialFamily.defaults,
+    /** Barcode formats the camera looks for (names as in [BarcodeFormats]). */
+    val barcodeFormats: Set<String> = BarcodeFormats.defaults,
     val showAxes: Boolean = true,
     val stabilize: Boolean = false,
 )
@@ -85,7 +87,8 @@ class SettingsRepository(context: Context) {
             theme = enumOr(prefs.getString("theme", null), d.theme),
             myContact = MyContact.fromJson(prefs.getString("my_contact", null)),
             fiducialsEnabled = prefs.getBoolean("fiducials_enabled", d.fiducialsEnabled),
-            fiducialFamilies = prefs.getStringSet("fiducial_families", null)?.toSet() ?: d.fiducialFamilies,
+            fiducialFamilies = readFamilies(d.fiducialFamilies),
+            barcodeFormats = prefs.getStringSet("barcode_formats", null)?.toSet() ?: d.barcodeFormats,
             showAxes = prefs.getBoolean("show_axes", d.showAxes),
             stabilize = prefs.getBoolean("stabilize", d.stabilize),
         )
@@ -105,9 +108,17 @@ class SettingsRepository(context: Context) {
             .putString("my_contact", s.myContact?.toJson())
             .putBoolean("fiducials_enabled", s.fiducialsEnabled)
             .putStringSet("fiducial_families", s.fiducialFamilies)
+            .putBoolean("fiducial_families_v2", true)
+            .putStringSet("barcode_formats", s.barcodeFormats)
             .putBoolean("show_axes", s.showAxes)
             .putBoolean("stabilize", s.stabilize)
             .apply()
+    }
+
+    /** Saved tag families; installs from before AprilTag 3 support also get its default families. */
+    private fun readFamilies(default: Set<String>): Set<String> {
+        val saved = prefs.getStringSet("fiducial_families", null)?.toSet() ?: return default
+        return if (prefs.getBoolean("fiducial_families_v2", false)) saved else saved + FiducialFamily.addedInV2
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =

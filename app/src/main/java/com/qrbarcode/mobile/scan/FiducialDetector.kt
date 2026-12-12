@@ -4,6 +4,8 @@ import android.graphics.PointF
 import android.graphics.RectF
 import androidx.camera.core.ImageProxy
 import com.qrbarcode.mobile.data.FiducialFamily
+import com.qrbarcode.mobile.data.TagEngine
+import com.qrbarcode.mobile.util.OpenCvState
 import org.opencv.calib3d.Calib3d
 import org.opencv.core.CvType
 import org.opencv.core.Mat
@@ -18,19 +20,23 @@ import org.opencv.imgproc.Imgproc
 import org.opencv.objdetect.ArucoDetector
 import org.opencv.objdetect.DetectorParameters
 import org.opencv.objdetect.Objdetect
+import kotlin.math.hypot
 
 /**
- * Detects ArUco / AprilTag markers with OpenCV and estimates each tag's pose so a 3D axis
- * can be drawn on top of it. Not thread safe: use from the analysis thread only.
+ * Detects fiducial markers and estimates each tag's pose so a 3D axis can be drawn on top of it.
+ * AprilTag families use the AprilTag 3 library; ArUco families use OpenCV. Pose estimation uses
+ * OpenCV when it is available. Not thread safe: use from one thread only.
  */
 class FiducialDetector {
     private val detectors = HashMap<FiducialFamily, ArucoDetector>()
     private var bytes = ByteArray(0)
     private var gray: Mat? = null
-    private val small = Mat()
+    private var grayStale = true
+    private var small: Mat? = null
     private var frameW = 0
     private var frameH = 0
-
+    private var aprilHandle = 0L
+    private var aprilFamilies: List<FiducialFamily> = emptyList()
 
     /** Copies the luminance plane of the frame. Must be called before the frame is closed. */
     fun loadFrame(plane: ImageProxy.PlaneProxy, width: Int, height: Int) {
@@ -47,11 +53,40 @@ class FiducialDetector {
             }
         }
         buf.rewind()
-        val m = gray?.takeIf { it.rows() == height && it.cols() == width }
-            ?: Mat(height, width, CvType.CV_8UC1).also { gray?.release(); gray = it }
-        m.put(0, 0, bytes)
         frameW = width
         frameH = height
+        grayStale = true
+    }
+
+    /** Uses an 8-bit grayscale image of [width] x [height] (row after row, no padding). */
+    fun loadGray(data: ByteArray, width: Int, height: Int) {
+        require(data.size == width * height)
+        bytes = data
+        frameW = width
+        frameH = height
+        grayStale = true
+    }
+
+    /** The frame as an OpenCV matrix, or null without OpenCV. */
+    private fun grayMat(): Mat? {
+        if (!OpenCvState.ready) return null
+        if (!grayStale) return gray
+        val m = gray?.takeIf { it.rows() == frameH && it.cols() == frameW }
+            ?: Mat(frameH, frameW, CvType.CV_8UC1).also { gray?.release(); gray = it }
+        m.put(0, 0, bytes)
+        grayStale = false
+        return m
+    }
+
+    /** A tag found in the raw frame. Corners are top-left, top-right, bottom-right, bottom-left. */
+    private class Found(val family: FiducialFamily, val id: Int, val corners: FloatArray, val hamming: Int, val margin: Float) {
+        val cx: Float get() = (corners[0] + corners[2] + corners[4] + corners[6]) / 4f
+        val cy: Float get() = (corners[1] + corners[3] + corners[5] + corners[7]) / 4f
+        val side: Float
+            get() = (0 until 4).minOf { k ->
+                val n = (k + 1) % 4
+                hypot(corners[n * 2] - corners[k * 2], corners[n * 2 + 1] - corners[k * 2 + 1])
+            }
     }
 
     /**
@@ -59,26 +94,86 @@ class FiducialDetector {
      * @param focalRatio focal length divided by the sensor's long side (both in the same units).
      */
     fun detect(families: Collection<FiducialFamily>, rotation: Int, focalRatio: Double): List<Detection> {
-        val img = gray ?: return emptyList()
+        if (frameW == 0 || frameH == 0 || families.isEmpty()) return emptyList()
         val w = frameW
         val h = frameH
+        val found = ArrayList<Found>()
+        val april = families.filter { it.engine == TagEngine.APRILTAG }
+        if (april.isNotEmpty() && AprilTagNative.ready) found += detectAprilTags(april, w, h)
+        val aruco = families.filter { it.engine == TagEngine.ARUCO }
+        if (aruco.isNotEmpty() && OpenCvState.ready) found += detectAruco(withoutSubsets(aruco), w, h)
+        if (found.isEmpty()) return emptyList()
+
         val upW = if (rotation % 180 == 0) w else h
         val upH = if (rotation % 180 == 0) h else w
         val fx = focalRatio * maxOf(w, h)
-        val cameraMatrix = Mat(3, 3, CvType.CV_64F)
-        cameraMatrix.put(0, 0, fx, 0.0, upW / 2.0, 0.0, fx, upH / 2.0, 0.0, 0.0, 1.0)
+        val cameraMatrix = if (OpenCvState.ready) {
+            Mat(3, 3, CvType.CV_64F).also { it.put(0, 0, fx, 0.0, upW / 2.0, 0.0, fx, upH / 2.0, 0.0, 0.0, 1.0) }
+        } else {
+            null
+        }
+        try {
+            return bestPerSpot(found).map { f ->
+                val pts = (0 until 4).map { k -> rotate(f.corners[k * 2], f.corners[k * 2 + 1], w, h, rotation) }
+                Detection(
+                    value = f.id.toString(),
+                    format = f.family.formatName,
+                    box = RectF(pts.minOf { it.x }, pts.minOf { it.y }, pts.maxOf { it.x }, pts.maxOf { it.y }),
+                    corners = pts,
+                    pose = cameraMatrix?.let { estimatePose(pts, it, fx, upW / 2.0, upH / 2.0) },
+                )
+            }
+        } finally {
+            cameraMatrix?.release()
+        }
+    }
 
+    private fun detectAprilTags(families: List<FiducialFamily>, w: Int, h: Int): List<Found> {
+        if (families != aprilFamilies) {
+            AprilTagNative.destroy(aprilHandle)
+            aprilHandle = AprilTagNative.create(
+                families.map { it.code }.toIntArray(),
+                families.map { it.bitsCorrected }.toIntArray(),
+            )
+            aprilFamilies = families
+        }
+        if (aprilHandle == 0L) return emptyList()
+        val d = AprilTagNative.detect(aprilHandle, bytes, w, h)
+        val out = ArrayList<Found>()
+        var i = 0
+        while (i + AprilTagNative.STRIDE <= d.size) {
+            val family = FiducialFamily.fromAprilCode(d[i].toInt())
+            val margin = d[i + 3]
+            if (family != null && family in families && margin >= family.minMargin) {
+                // AprilTag lists corners bottom-left, bottom-right, top-right, top-left.
+                val c = FloatArray(8)
+                for (k in 0 until 4) {
+                    val src = 3 - k
+                    c[k * 2] = d[i + 6 + src * 2]
+                    c[k * 2 + 1] = d[i + 7 + src * 2]
+                }
+                val tag = Found(family, d[i + 1].toInt(), c, d[i + 2].toInt(), margin)
+                if (tag.side >= MIN_TAG_PX) out += tag
+            }
+            i += AprilTagNative.STRIDE
+        }
+        return out
+    }
+
+    private fun detectAruco(families: List<FiducialFamily>, w: Int, h: Int): List<Found> {
+        val img = grayMat() ?: return emptyList()
         // Detect on a half-size image (about 4x faster), then refine corners at full size.
         val downscale = maxOf(w, h) >= 1000
         val search = if (downscale) {
-            Imgproc.pyrDown(img, small)
-            small
+            val m = small ?: Mat().also { small = it }
+            Imgproc.pyrDown(img, m)
+            m
         } else {
             img
         }
         val scale = if (downscale) 2f else 1f
 
-        val out = mutableListOf<Detection>()
+        val out = ArrayList<Found>()
         for (family in families) {
             val detector = detectors.getOrPut(family) {
                 val params = DetectorParameters()
@@ -89,36 +184,38 @@ class FiducialDetector {
                 params.set_maxErroneousBitsInBorderRate(0.2)
                 params.set_minOtsuStdDev(8.0)
                 params.set_minMarkerPerimeterRate(0.04)
-                ArucoDetector(Objdetect.getPredefinedDictionary(family.dictionaryId), params)
+                ArucoDetector(Objdetect.getPredefinedDictionary(family.code), params)
             }
             val corners = ArrayList<Mat>()
             val ids = Mat()
             try {
                 detector.detectMarkers(search, corners, ids)
                 for (i in corners.indices) {
-                    val c = corners[i]
                     val id = ids.get(i, 0)?.get(0)?.toInt() ?: continue
-                    val raw = refineCorners(img, c, scale)
-                    val pts = (0 until 4).map { k -> rotate(raw[k * 2], raw[k * 2 + 1], w, h, rotation) }
-                    val box = RectF(
-                        pts.minOf { it.x }, pts.minOf { it.y },
-                        pts.maxOf { it.x }, pts.maxOf { it.y },
-                    )
-                    out += Detection(
-                        value = id.toString(),
-                        format = family.formatName,
-                        box = box,
-                        corners = pts,
-                        pose = estimatePose(pts, cameraMatrix, fx, upW / 2.0, upH / 2.0),
-                    )
+                    val tag = Found(family, id, refineCorners(img, corners[i], scale), 0, ARUCO_MARGIN)
+                    if (tag.side >= MIN_TAG_PX) out += tag
                 }
             } finally {
                 corners.forEach { it.release() }
                 ids.release()
             }
         }
-        cameraMatrix.release()
         return out
+    }
+
+    /** Where a larger ArUco set contains a smaller one (e.g. 4x4 1000 and 4x4 50), runs only the larger. */
+    private fun withoutSubsets(families: List<FiducialFamily>): List<FiducialFamily> = families.filter { f ->
+        f.arucoGroup == 0 || families.none { o -> o.arucoGroup == f.arucoGroup && o.size > f.size }
+    }
+
+    /** One tag per spot: when reads overlap (e.g. one tag matching two families), keeps the best. */
+    private fun bestPerSpot(found: List<Found>): List<Found> {
+        val kept = ArrayList<Found>()
+        for (f in found.sortedWith(compareBy<Found> { it.hamming }.thenByDescending { it.margin })) {
+            val clash = kept.any { k -> hypot(k.cx - f.cx, k.cy - f.cy) < 0.5f * minOf(k.side, f.side) }
+            if (!clash) kept += f
+        }
+        return kept
     }
 
     /** Scales a detected corner set back to full size and refines it to sub-pixel accuracy. */
@@ -199,12 +296,22 @@ class FiducialDetector {
     }
 
     fun release() {
+        AprilTagNative.destroy(aprilHandle)
+        aprilHandle = 0L
+        aprilFamilies = emptyList()
         gray?.release()
         gray = null
-        small.release()
+        small?.release()
+        small = null
     }
 
     companion object {
+        /** Tags smaller than this (shortest side, in frame pixels) are ignored. */
+        private const val MIN_TAG_PX = 12f
+
+        /** ArUco reports no confidence; ranks its reads below clean AprilTag reads. */
+        private const val ARUCO_MARGIN = 100f
+
         /** Assumes a ~66° horizontal field of view when the real focal length isn't known. */
         const val DEFAULT_FOCAL_RATIO = 0.77
 

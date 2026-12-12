@@ -8,15 +8,9 @@ import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import com.qrbarcode.mobile.data.FiducialFamily
-import com.qrbarcode.mobile.util.OpenCvState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
-import org.opencv.android.Utils
-import org.opencv.core.Mat
-import org.opencv.imgproc.Imgproc
-import org.opencv.objdetect.ArucoDetector
-import org.opencv.objdetect.Objdetect
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -26,7 +20,7 @@ suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
     addOnCanceledListener { cont.cancel() }
 }
 
-/** Scans a still image picked from the gallery. */
+/** Scans a still image picked from the gallery: every barcode format, plus the given tag families. */
 object ImageScanner {
     suspend fun scan(context: Context, uri: Uri, families: Collection<FiducialFamily>): List<Detection> {
         val image = withContext(Dispatchers.IO) {
@@ -45,7 +39,7 @@ object ImageScanner {
         } finally {
             scanner.close()
         }
-        val tags = if (families.isEmpty() || !OpenCvState.ready) emptyList() else withContext(Dispatchers.IO) {
+        val tags = if (families.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
             decodeSampled(context, uri)?.let { detectTags(it, families) }.orEmpty()
         }
         return (codes + tags).distinctBy { it.format to it.value }
@@ -66,29 +60,23 @@ object ImageScanner {
     }
 
     private fun detectTags(bitmap: Bitmap, families: Collection<FiducialFamily>): List<Detection> {
-        if (!OpenCvState.ready || families.isEmpty()) return emptyList()
-        val rgba = Mat()
-        val gray = Mat()
+        if (families.isEmpty()) return emptyList()
+        val w = bitmap.width
+        val h = bitmap.height
+        val argb = IntArray(w * h)
+        bitmap.getPixels(argb, 0, w, 0, 0, w, h)
+        val gray = ByteArray(w * h) { i ->
+            val p = argb[i]
+            (((p shr 16 and 0xFF) * 299 + (p shr 8 and 0xFF) * 587 + (p and 0xFF) * 114) / 1000).toByte()
+        }
+        val detector = FiducialDetector()
         return try {
-            val argb = if (bitmap.config == Bitmap.Config.ARGB_8888) bitmap else bitmap.copy(Bitmap.Config.ARGB_8888, false)
-            Utils.bitmapToMat(argb, rgba)
-            Imgproc.cvtColor(rgba, gray, Imgproc.COLOR_RGBA2GRAY)
-            families.flatMap { family ->
-                val corners = ArrayList<Mat>()
-                val ids = Mat()
-                try {
-                    ArucoDetector(Objdetect.getPredefinedDictionary(family.dictionaryId)).detectMarkers(gray, corners, ids)
-                    (0 until ids.rows()).map { i -> Detection(ids.get(i, 0)[0].toInt().toString(), family.formatName, null) }
-                } finally {
-                    corners.forEach { it.release() }
-                    ids.release()
-                }
-            }
+            detector.loadGray(gray, w, h)
+            detector.detect(families, 0, FiducialDetector.DEFAULT_FOCAL_RATIO)
         } catch (t: Throwable) {
             emptyList()
         } finally {
-            rgba.release()
-            gray.release()
+            detector.release()
         }
     }
 }

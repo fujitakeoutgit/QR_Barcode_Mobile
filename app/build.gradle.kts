@@ -9,6 +9,16 @@ plugins {
 android {
     namespace = "com.qrbarcode.mobile"
     compileSdk = 35
+    // Preinstalled on the GitHub Actions runners, so CI doesn't have to download it.
+    ndkVersion = "27.3.13750724"
+
+    // AprilTag 3 detector (C), see src/main/cpp.
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.31.5"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.qrbarcode.mobile"

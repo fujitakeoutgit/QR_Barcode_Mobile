@@ -51,6 +51,34 @@ fun barcodeFormatName(format: Int): String = when (format) {
     else -> "UNKNOWN"
 }
 
+/** ML Kit's constant for a format name, or null if ML Kit can't read it. */
+fun mlKitFormat(name: String): Int? = when (name) {
+    "QR_CODE" -> Barcode.FORMAT_QR_CODE
+    "AZTEC" -> Barcode.FORMAT_AZTEC
+    "CODABAR" -> Barcode.FORMAT_CODABAR
+    "CODE_39" -> Barcode.FORMAT_CODE_39
+    "CODE_93" -> Barcode.FORMAT_CODE_93
+    "CODE_128" -> Barcode.FORMAT_CODE_128
+    "DATA_MATRIX" -> Barcode.FORMAT_DATA_MATRIX
+    "EAN_8" -> Barcode.FORMAT_EAN_8
+    "EAN_13" -> Barcode.FORMAT_EAN_13
+    "ITF" -> Barcode.FORMAT_ITF
+    "PDF417" -> Barcode.FORMAT_PDF417
+    "UPC_A" -> Barcode.FORMAT_UPC_A
+    "UPC_E" -> Barcode.FORMAT_UPC_E
+    else -> null
+}
+
+/** An ML Kit reader for [formats] (format names), or null when none of them is readable. */
+fun barcodeScannerFor(formats: Collection<String>): com.google.mlkit.vision.barcode.BarcodeScanner? {
+    val ids = formats.mapNotNull { mlKitFormat(it) }.distinct()
+    if (ids.isEmpty()) return null
+    val options = com.google.mlkit.vision.barcode.BarcodeScannerOptions.Builder()
+        .setBarcodeFormats(ids.first(), *ids.drop(1).toIntArray())
+        .build()
+    return com.google.mlkit.vision.barcode.BarcodeScanning.getClient(options)
+}
+
 fun Barcode.toDetection(): Detection? {
     val v = rawValue ?: displayValue ?: return null
     if (v.isEmpty()) return null
