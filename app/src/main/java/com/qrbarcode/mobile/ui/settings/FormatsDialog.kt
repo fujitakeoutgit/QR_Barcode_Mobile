@@ -58,6 +58,16 @@ fun FormatsDialog(
 ) {
     val tagsOn = s.fiducialsEnabled && tagsAvailable
     val rows = buildList {
+        add(FormatRow.Header("Reading", null, "h-reading"))
+        add(
+            FormatRow.Item(
+                "read-inverted",
+                "Read inverted codes",
+                "Light codes on a dark background. Uses the second reader, a little more work per frame",
+                s.readInverted,
+                enabled = true,
+            ) { update { it.copy(readInverted = !it.readInverted) } },
+        )
         for (group in BarcodeFormats.groups) {
             add(FormatRow.Header(group, null, "h-$group"))
             for (f in BarcodeFormats.all.filter { it.group == group }) {
@@ -112,7 +122,13 @@ fun FormatsDialog(
                     },
                     actions = {
                         TextButton(onClick = {
-                            update { it.copy(barcodeFormats = BarcodeFormats.defaults, fiducialFamilies = FiducialFamily.defaults) }
+                            update {
+                                it.copy(
+                                    barcodeFormats = BarcodeFormats.defaults,
+                                    fiducialFamilies = FiducialFamily.defaults,
+                                    readInverted = AppSettings().readInverted,
+                                )
+                            }
                         }) { Text("Defaults") }
                     },
                     colors = appBarColors(),

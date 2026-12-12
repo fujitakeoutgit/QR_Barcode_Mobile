@@ -22,7 +22,11 @@ suspend fun <T> Task<T>.await(): T = suspendCancellableCoroutine { cont ->
 
 /** Scans a still image picked from the gallery: every barcode format, plus the given tag families. */
 object ImageScanner {
-    suspend fun scan(context: Context, uri: Uri, families: Collection<FiducialFamily>): List<Detection> {
+    /**
+     * @param formats barcode format names to accept (see BarcodeFormats.forStillImage).
+     * @param families tag families to look for.
+     */
+    suspend fun scan(context: Context, uri: Uri, formats: Set<String>, families: Collection<FiducialFamily>): List<Detection> {
         val image = withContext(Dispatchers.IO) {
             try {
                 InputImage.fromFilePath(context, uri)
@@ -33,16 +37,19 @@ object ImageScanner {
 
         val scanner = BarcodeScanning.getClient()
         val codes = try {
-            scanner.process(image).await().mapNotNull { it.toDetection() }
+            scanner.process(image).await().mapNotNull { it.toDetection() }.filter { it.format in formats }
         } catch (e: Exception) {
             emptyList()
         } finally {
             scanner.close()
         }
-        val tags = if (families.isEmpty()) emptyList() else withContext(Dispatchers.IO) {
-            decodeSampled(context, uri)?.let { detectTags(it, families) }.orEmpty()
+        // The second reader and the tag detector work on a decoded copy of the picture.
+        val (more, tags) = withContext<Pair<List<Detection>, List<Detection>>>(Dispatchers.Default) {
+            val bitmap = decodeSampled(context, uri) ?: return@withContext emptyList<Detection>() to emptyList()
+            ZxingReader.readStill(bitmap, formats).filter { it.format in formats } to
+                if (families.isEmpty()) emptyList() else detectTags(bitmap, families)
         }
-        return (codes + tags).distinctBy { it.format to it.value }
+        return (codes + more).filter { it.plausible }.distinctBy { it.format to it.value } + tags.distinctBy { it.format to it.value }
     }
 
     private fun decodeSampled(context: Context, uri: Uri, maxSide: Int = 2400): Bitmap? = try {

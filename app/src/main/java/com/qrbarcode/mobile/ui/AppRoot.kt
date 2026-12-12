@@ -63,6 +63,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.qrbarcode.mobile.AppContainer
 import com.qrbarcode.mobile.data.ContentParser
+import com.qrbarcode.mobile.data.BarcodeFormats
 import com.qrbarcode.mobile.data.FiducialFamily
 import com.qrbarcode.mobile.scan.Detection
 import com.qrbarcode.mobile.scan.ImageScanner
@@ -134,7 +135,7 @@ fun AppRoot(container: AppContainer) {
                 } else {
                     emptyList()
                 }
-                val found = ImageScanner.scan(context, uri, families)
+                val found = ImageScanner.scan(context, uri, BarcodeFormats.forStillImage(s.barcodeFormats), families)
                 scanningImage = false
                 when (found.size) {
                     0 -> Actions.toast(context, "No QR code or barcode found in that image")

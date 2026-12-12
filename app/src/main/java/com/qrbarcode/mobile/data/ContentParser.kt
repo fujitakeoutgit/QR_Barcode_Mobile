@@ -134,7 +134,10 @@ data class WifiContent(
 
 object Formats1D {
     val PRODUCT = setOf("EAN_13", "EAN_8", "UPC_A", "UPC_E")
-    val ONE_D = PRODUCT + setOf("CODE_128", "CODE_39", "CODE_93", "CODABAR", "ITF")
+    val ONE_D = PRODUCT + setOf(
+        "CODE_128", "CODE_39", "CODE_93", "CODABAR", "ITF",
+        "DATA_BAR", "DATA_BAR_EXPANDED", "DATA_BAR_LIMITED", "DX_FILM_EDGE",
+    )
 }
 
 object ContentParser {

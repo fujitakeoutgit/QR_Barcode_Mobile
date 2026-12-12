@@ -58,6 +58,8 @@ data class AppSettings(
     val fiducialFamilies: Set<String> = FiducialFamily.defaults,
     /** Barcode formats the camera looks for (names as in [BarcodeFormats]). */
     val barcodeFormats: Set<String> = BarcodeFormats.defaults,
+    /** Also look for light-on-dark (inverted) codes with the second reader. */
+    val readInverted: Boolean = true,
     val showAxes: Boolean = true,
     val stabilize: Boolean = false,
 )
@@ -88,7 +90,8 @@ class SettingsRepository(context: Context) {
             myContact = MyContact.fromJson(prefs.getString("my_contact", null)),
             fiducialsEnabled = prefs.getBoolean("fiducials_enabled", d.fiducialsEnabled),
             fiducialFamilies = readFamilies(d.fiducialFamilies),
-            barcodeFormats = prefs.getStringSet("barcode_formats", null)?.toSet() ?: d.barcodeFormats,
+            barcodeFormats = readFormats(d.barcodeFormats),
+            readInverted = prefs.getBoolean("read_inverted", d.readInverted),
             showAxes = prefs.getBoolean("show_axes", d.showAxes),
             stabilize = prefs.getBoolean("stabilize", d.stabilize),
         )
@@ -110,6 +113,8 @@ class SettingsRepository(context: Context) {
             .putStringSet("fiducial_families", s.fiducialFamilies)
             .putBoolean("fiducial_families_v2", true)
             .putStringSet("barcode_formats", s.barcodeFormats)
+            .putBoolean("barcode_formats_v2", true)
+            .putBoolean("read_inverted", s.readInverted)
             .putBoolean("show_axes", s.showAxes)
             .putBoolean("stabilize", s.stabilize)
             .apply()
@@ -119,6 +124,12 @@ class SettingsRepository(context: Context) {
     private fun readFamilies(default: Set<String>): Set<String> {
         val saved = prefs.getStringSet("fiducial_families", null)?.toSet() ?: return default
         return if (prefs.getBoolean("fiducial_families_v2", false)) saved else saved + FiducialFamily.addedInV2
+    }
+
+    /** Saved barcode formats; installs from before the second reader also get its default formats. */
+    private fun readFormats(default: Set<String>): Set<String> {
+        val saved = prefs.getStringSet("barcode_formats", null)?.toSet() ?: return default
+        return if (prefs.getBoolean("barcode_formats_v2", false)) saved else saved + BarcodeFormats.addedInV2
     }
 
     private inline fun <reified T : Enum<T>> enumOr(name: String?, default: T): T =

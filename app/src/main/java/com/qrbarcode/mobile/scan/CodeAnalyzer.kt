@@ -29,6 +29,13 @@ class CodeAnalyzer(
     @Volatile
     var families: List<FiducialFamily> = emptyList()
 
+    /** Formats for the second reader (see [ZxingReader.cameraFormats]); empty: it doesn't run. */
+    @Volatile
+    var secondReaderFormats: Set<String> = emptySet()
+
+    @Volatile
+    var readInverted: Boolean = true
+
     @Volatile
     var focalRatio: Double = FiducialDetector.DEFAULT_FOCAL_RATIO
 
@@ -43,6 +50,7 @@ class CodeAnalyzer(
 
     private val fiducials = FiducialDetector()
     private val gridSizer = GridSizer()
+    private val zxing = ZxingReader()
     private val main = Handler(Looper.getMainLooper())
 
     @androidx.annotation.OptIn(ExperimentalGetImage::class)
@@ -91,9 +99,20 @@ class CodeAnalyzer(
         // and taking a snapshot.
         var snapshot: Bitmap? = null
         val codes = try {
+            // The second reader runs while ML Kit is still working, within its time budget.
+            val zxFormats = secondReaderFormats
+            val second = if (zxFormats.isNotEmpty() && zxing.due(SystemClock.elapsedRealtimeNanos())) {
+                zxing.read(imageProxy, zxFormats, readInverted)
+            } else {
+                emptyList()
+            }
+            val primary = try {
+                if (task == null) emptyList() else Tasks.await(task).mapNotNull { it.toDetection() }
+            } catch (t: Throwable) {
+                emptyList()
+            }
             val found = try {
-                if (task == null) emptyList()
-                else gridSizer.measure(Tasks.await(task).mapNotNull { it.toDetection() }, imageProxy, rotation)
+                gridSizer.measure(mergeReads(primary, second).filter { it.plausible }, imageProxy, rotation)
             } catch (t: Throwable) {
                 emptyList()
             }

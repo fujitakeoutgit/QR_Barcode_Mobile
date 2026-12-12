@@ -103,6 +103,8 @@ dependencies {
     implementation("com.google.mlkit:barcode-scanning:17.3.0")
     // Used to render QR codes / barcodes for results and the Create screens.
     implementation("com.google.zxing:core:3.5.3")
+    // Second barcode reader: Micro QR, rMQR, GS1 DataBar, MaxiCode, inverted codes.
+    implementation("io.github.zxing-cpp:android:2.3.0")
     // ArUco / AprilTag fiducial detection and pose estimation.
     implementation("org.opencv:opencv:4.10.0")
 }

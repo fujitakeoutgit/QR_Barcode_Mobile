@@ -386,6 +386,7 @@ private fun ScannerArea(
             torchOn = torchOn,
             fiducialFamilies = families,
             barcodeFormats = settings.barcodeFormats,
+            readInverted = settings.readInverted,
             // Fast mode reads one code, so it can afford more detail for small or dense codes;
             // VR keeps a lower resolution for a higher frame rate and smoother tracking.
             highRes = !isVr,

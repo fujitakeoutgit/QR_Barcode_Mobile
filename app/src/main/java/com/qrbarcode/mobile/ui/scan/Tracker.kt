@@ -120,7 +120,7 @@ class Track(
     val confirmed: Boolean
         get() = when {
             isFiducial -> hits >= CONFIRM_FRAMES
-            isLinear -> topVotes >= CONFIRM_FRAMES && topVotes >= runnerUpVotes * 2
+            isLinear -> topVotes >= requiredVotes(format) && topVotes >= runnerUpVotes * 2
             else -> true
         }
 
@@ -131,10 +131,16 @@ class Track(
     private var poseDepths: FloatArray? = null
     private var poseSeenNanos = 0L
 
-    fun update(readValue: String, readFormat: String, readGrid: String?, corners: List<Offset>, pose: ViewPose?, captureNanos: Long) {
+    fun update(
+        readValue: String,
+        readFormat: String,
+        readGrid: String?,
+        alternates: List<Pair<String, String>>,
+        corners: List<Offset>, pose: ViewPose?, captureNanos: Long) {
         hits = if (captureNanos - lastSeenNanos < RESET_GAP_NANOS) hits + 1 else 1
         lastSeenNanos = captureNanos
         vote(readValue, readFormat)
+        for ((v, f) in alternates) vote(v, f)
         if (readGrid != null && readValue == value && readFormat == format) grid = readGrid
         corners.forEachIndexed { i, p ->
             cornerFilters[i * 2].update(p.x.toDouble(), captureNanos)
@@ -216,6 +222,12 @@ class Track(
 
     companion object {
         const val CONFIRM_FRAMES = 3
+
+        /** Formats that read noise as valid codes more easily need more matching reads. */
+        fun requiredVotes(format: String): Int = when (format) {
+            "ITF", "CODABAR", "CODE_39", "DATA_BAR_LIMITED", "DX_FILM_EDGE" -> 5
+            else -> CONFIRM_FRAMES
+        }
         const val RESET_GAP_NANOS = 250_000_000L
         const val FADE_START_NANOS = 150_000_000L
         const val KEEP_NANOS = 500_000_000L
@@ -293,7 +305,7 @@ class Tracker {
 
         lastMatches = mapped.map { m ->
             val track = m.track ?: Track(nextId++, m.d.value, m.d.format, stabilize).also { tracks += it }
-            track.update(m.d.value, m.d.format, m.d.grid, m.corners, m.pose, now)
+            track.update(m.d.value, m.d.format, m.d.grid, m.d.alternates, m.corners, m.pose, now)
             m.d to track
         }
         return lastMatches.map { it.second }

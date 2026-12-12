@@ -20,7 +20,21 @@ data class Detection(
     val pose: Pose? = null,
     /** Module grid size for 2D codes, e.g. "21×21 (v1)", when it could be measured. */
     val grid: String? = null,
-)
+    /** Other reads of the same code (value, format), e.g. from the second reader; used as votes. */
+    val alternates: List<Pair<String, String>> = emptyList(),
+) {
+    /**
+     * Filters out reads that are too short to trust for formats that easily read noise or text
+     * as a valid code.
+     */
+    val plausible: Boolean
+        get() = when (format) {
+            "ITF" -> value.length >= 6
+            "CODABAR" -> value.length >= 5
+            "CODE_39", "CODE_93" -> value.length >= 3
+            else -> true
+        }
+}
 
 /**
  * @param timestampNanos when the frame was captured, in [android.os.SystemClock.elapsedRealtimeNanos] time.

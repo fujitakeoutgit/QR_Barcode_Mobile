@@ -61,7 +61,7 @@ fun MaxOverlay(
                 ViewPose(mapper.map(p.origin), p.originDepth, p.tips.map { ViewTip(it.axis, mapper.map(it.point), it.depth) })
             }
             val track = Track(-(i + 1L), d.value, d.format, stabilize = true)
-            track.update(d.value, d.format, d.grid, corners, pose, FIXED_TIME)
+            track.update(d.value, d.format, d.grid, emptyList(), corners, pose, FIXED_TIME)
             track to track.geometryAt(FIXED_TIME)
         }.sortedByDescending { (_, g) -> g.rect.width * g.rect.height }
     }

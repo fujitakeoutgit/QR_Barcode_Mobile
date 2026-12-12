@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.qrbarcode.mobile.scan.ZxingReader
 import com.qrbarcode.mobile.scan.barcodeScannerFor
 import com.qrbarcode.mobile.data.FiducialFamily
 import com.qrbarcode.mobile.scan.CodeAnalyzer
@@ -46,6 +47,8 @@ fun CameraPreview(
     fiducialFamilies: List<FiducialFamily>,
     /** Barcode format names to read (see BarcodeFormats). */
     barcodeFormats: Set<String>,
+    /** Also look for light-on-dark codes with the second reader. */
+    readInverted: Boolean,
     /** Analyze frames at a higher resolution: reads smaller codes, at a lower frame rate. */
     highRes: Boolean,
     /** Ask for a frame snapshot when a frame has more codes than this (MAX_VALUE: never). */
@@ -70,6 +73,8 @@ fun CameraPreview(
     SideEffect {
         analyzer.families = fiducialFamilies
         analyzer.snapshotAbove = snapshotAbove
+        analyzer.readInverted = readInverted
+        analyzer.secondReaderFormats = ZxingReader.cameraFormats(barcodeFormats, readInverted)
     }
 
     // One analysis thread for the life of the preview, so rebinding (e.g. for a resolution
