@@ -33,7 +33,11 @@ import kotlin.math.roundToInt
 
 /**
  * The MAX layer: the session's frame with the most codes, drawn over the live camera at
- * [opacity], with that frame's boxes and labels. Codes here can be tapped like live ones.
+ * [opacity], with that frame's boxes and labels.
+ *
+ * Tapping a code selects it: it turns [SelectedBoxColor], is drawn on top with its full
+ * value, and the other codes dim and hide their labels. Tapping it again, or tapping empty
+ * space, clears the selection. A long press opens or copies a code ([onOpen]).
  */
 @Composable
 fun MaxOverlay(
@@ -41,10 +45,11 @@ fun MaxOverlay(
     opacity: Float,
     highlightId: Long?,
     showAxes: Boolean,
-    onTap: (Track) -> Unit,
-    onLongPress: (Track) -> Unit,
+    onOpen: (Track) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // The selection is kept by value, so it survives when a better MAX frame replaces this one.
+    var selected by remember { mutableStateOf<Pair<String, String>?>(null) }
     val measurer = rememberTextMeasurer()
     var viewSize by remember { mutableStateOf(IntSize.Zero) }
     val image = remember(frame) { frame?.bitmap?.asImageBitmap() }
@@ -66,8 +71,9 @@ fun MaxOverlay(
         }.sortedByDescending { (_, g) -> g.rect.width * g.rect.height }
     }
     val currentCodes by rememberUpdatedState(codes)
-    val tap by rememberUpdatedState(onTap)
-    val longPress by rememberUpdatedState(onLongPress)
+    val open by rememberUpdatedState(onOpen)
+    val currentSelected by rememberUpdatedState(selected)
+    fun keyOf(t: Track) = t.value to t.format
 
     Box(modifier.fillMaxSize().onSizeChanged { viewSize = it }) {
         Canvas(
@@ -75,13 +81,22 @@ fun MaxOverlay(
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     val slop = 12.dp.toPx()
-                    fun hit(p: Offset) = currentCodes
-                        .filter { (_, g) -> hitArea(g.rect, slop).contains(p) }
-                        .minByOrNull { (_, g) -> g.rect.width * g.rect.height }
-                        ?.first
+                    fun hit(p: Offset): Track? {
+                        val hits = currentCodes.filter { (_, g) -> hitArea(g.rect, slop).contains(p) }
+                        // The selected code is drawn on top, so it wins where it overlaps others.
+                        return (hits.firstOrNull { (t, _) -> keyOf(t) == currentSelected }
+                            ?: hits.minByOrNull { (_, g) -> g.rect.width * g.rect.height })?.first
+                    }
                     detectTapGestures(
-                        onTap = { p -> hit(p)?.let(tap) },
-                        onLongPress = { p -> hit(p)?.let(longPress) },
+                        onTap = { p ->
+                            val t = hit(p)
+                            selected = when {
+                                t == null -> null
+                                keyOf(t) == currentSelected -> null
+                                else -> keyOf(t)
+                            }
+                        },
+                        onLongPress = { p -> hit(p)?.let(open) },
                     )
                 }
         ) {
@@ -94,7 +109,18 @@ fun MaxOverlay(
                 dstSize = IntSize(dst.width.roundToInt(), dst.height.roundToInt()),
                 alpha = opacity.coerceIn(0f, 1f),
             )
-            for ((t, g) in codes) drawTrack(t, g, 1f, t.id == highlightId, showAxes, measurer)
+            val sel = selected?.let { key -> codes.firstOrNull { (t, _) -> keyOf(t) == key } }
+            for ((t, g) in codes) {
+                if (sel == null) {
+                    drawTrack(t, g, 1f, t.id == highlightId, showAxes, measurer)
+                } else if (t !== sel.first) {
+                    drawTrack(t, g, DIMMED_ALPHA, false, showAxes, measurer, labels = false)
+                }
+            }
+            if (sel != null) {
+                val (t, g) = sel
+                drawTrack(t, g, 1f, true, showAxes, measurer, colorOverride = SelectedBoxColor, valueLines = 4)
+            }
         }
         if (frame == null) {
             Surface(
@@ -115,3 +141,7 @@ fun MaxOverlay(
 }
 
 private const val FIXED_TIME = 1L
+private const val DIMMED_ALPHA = 0.35f
+
+/** Box and type color of the selected code in the MAX layer. */
+val SelectedBoxColor = Color(0xFFFFC107)

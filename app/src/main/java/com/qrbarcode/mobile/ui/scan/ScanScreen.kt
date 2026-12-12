@@ -401,8 +401,11 @@ private fun ScannerArea(
                 opacity = maxOpacity,
                 highlightId = highlightId,
                 showAxes = settings.showAxes,
-                onTap = { onCodeTapped(it, longPress = false) },
-                onLongPress = { onCodeTapped(it, longPress = true) },
+                // Tap selects in MAX; a long press does what a tap does on live codes.
+                onOpen = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onCodeTapped(it, longPress = false)
+                },
             )
         } else if (isVr) {
             VrOverlay(

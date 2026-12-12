@@ -76,7 +76,7 @@ import com.qrbarcode.mobile.ui.myqr.MyQrScreen
 import com.qrbarcode.mobile.ui.result.ResultScreen
 import com.qrbarcode.mobile.ui.scan.ScanScreen
 import com.qrbarcode.mobile.ui.settings.SettingsScreen
-import com.qrbarcode.mobile.ui.theme.AppBlue
+import com.qrbarcode.mobile.ui.theme.LocalBarColor
 import com.qrbarcode.mobile.util.Actions
 import kotlinx.coroutines.launch
 
@@ -173,7 +173,7 @@ fun AppRoot(container: AppContainer) {
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .background(AppBlue)
+                        .background(LocalBarColor.current)
                         .statusBarsPadding()
                         .padding(horizontal = 20.dp, vertical = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,

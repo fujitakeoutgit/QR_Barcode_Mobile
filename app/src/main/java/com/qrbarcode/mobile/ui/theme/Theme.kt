@@ -1,23 +1,33 @@
 package com.qrbarcode.mobile.ui.theme
 
+import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TopAppBarColors
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import com.qrbarcode.mobile.data.AccentColor
 import com.qrbarcode.mobile.data.ThemeMode
 
-val AppBlue = Color(0xFF0B7AF5)
 val StarColor = Color(0xFFFFC107)
 
+/** Top bar and drawer header color: the accent's darker shade, in both themes. */
+val LocalBarColor = staticCompositionLocalOf { Color(AccentColor.BLUE.light) }
+
+/** Whether the phone can provide wallpaper-based colors (Android 12+). */
+val wallpaperColorsSupported: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFF3D8EF7),
     onPrimary = Color.White,
-    secondary = Color(0xFF3D8EF7),
     background = Color(0xFF232323),
     onBackground = Color(0xFFECECEC),
     surface = Color(0xFF232323),
@@ -34,9 +44,7 @@ private val DarkColors = darkColorScheme(
 )
 
 private val LightColors = lightColorScheme(
-    primary = AppBlue,
     onPrimary = Color.White,
-    secondary = AppBlue,
     background = Color(0xFFF3F4F6),
     surface = Color(0xFFF3F4F6),
     surfaceContainerLowest = Color.White,
@@ -47,21 +55,51 @@ private val LightColors = lightColorScheme(
 )
 
 @Composable
-fun QrTheme(mode: ThemeMode, content: @Composable () -> Unit) {
+fun QrTheme(mode: ThemeMode, accent: AccentColor, content: @Composable () -> Unit) {
     val dark = when (mode) {
         ThemeMode.SYSTEM -> isSystemInDarkTheme()
         ThemeMode.LIGHT -> false
         ThemeMode.DARK -> true
     }
-    MaterialTheme(colorScheme = if (dark) DarkColors else LightColors, content = content)
+    val base = if (dark) DarkColors else LightColors
+    val scheme: androidx.compose.material3.ColorScheme
+    val bar: Color
+    if (accent == AccentColor.WALLPAPER && wallpaperColorsSupported) {
+        val context = LocalContext.current
+        val wallLight = dynamicLightColorScheme(context)
+        val wall = if (dark) dynamicDarkColorScheme(context) else wallLight
+        // Only the accent roles come from the wallpaper; the neutral surfaces stay ours.
+        scheme = base.copy(
+            primary = wall.primary,
+            onPrimary = wall.onPrimary,
+            primaryContainer = wall.primaryContainer,
+            onPrimaryContainer = wall.onPrimaryContainer,
+            secondary = wall.primary,
+            onSecondary = wall.onPrimary,
+            secondaryContainer = wall.secondaryContainer,
+            onSecondaryContainer = wall.onSecondaryContainer,
+            tertiary = wall.tertiary,
+        )
+        bar = wallLight.primary
+    } else {
+        val c = Color(if (dark) accent.dark else accent.light)
+        scheme = base.copy(primary = c, secondary = c)
+        bar = Color(accent.light)
+    }
+    CompositionLocalProvider(LocalBarColor provides bar) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun appBarColors(): TopAppBarColors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-    containerColor = AppBlue,
-    scrolledContainerColor = AppBlue,
-    navigationIconContentColor = Color.White,
-    titleContentColor = Color.White,
-    actionIconContentColor = Color.White,
-)
+fun appBarColors(): TopAppBarColors {
+    val bar = LocalBarColor.current
+    return TopAppBarDefaults.centerAlignedTopAppBarColors(
+        containerColor = bar,
+        scrolledContainerColor = bar,
+        navigationIconContentColor = Color.White,
+        titleContentColor = Color.White,
+        actionIconContentColor = Color.White,
+    )
+}

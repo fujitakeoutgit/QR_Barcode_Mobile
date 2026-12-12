@@ -112,12 +112,15 @@ internal fun DrawScope.drawTrack(
     highlighted: Boolean,
     showAxes: Boolean,
     measurer: TextMeasurer,
+    colorOverride: Color? = null,
+    labels: Boolean = true,
+    valueLines: Int = 1,
 ) {
     val stroke = 3.dp.toPx()
     val pad = 4.dp.toPx()
     val gap = 4.dp.toPx()
     val minLabelWidth = 160.dp.toPx()
-    val color = when {
+    val color = colorOverride ?: when {
         t.isFiducial -> TagBoxColor
         t.isUrl -> UrlBoxColor
         else -> BoxColor
@@ -143,6 +146,7 @@ internal fun DrawScope.drawTrack(
     }
 
     if (showAxes && g.pose != null) drawAxes(g.pose, min(r.width, r.height), alpha)
+    if (!labels) return
 
     // Labels are locked to the code: value just above it, type and size just below,
     // both left aligned with it. They may overlap other labels.
@@ -155,7 +159,7 @@ internal fun DrawScope.drawTrack(
         style = TextStyle(color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium),
         overflow = TextOverflow.Ellipsis,
         softWrap = true,
-        maxLines = 1,
+        maxLines = valueLines,
         constraints = Constraints(maxWidth = maxTextWidth),
     )
     val valueSize = Size(valueLayout.size.width + pad * 2, valueLayout.size.height + pad * 2)
