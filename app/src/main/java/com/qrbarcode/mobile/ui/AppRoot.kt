@@ -6,7 +6,6 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,8 +16,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountBox
 import androidx.compose.material.icons.outlined.CropFree
@@ -28,7 +25,6 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.QrCodeScanner
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarBorder
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -37,9 +33,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +47,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -62,12 +57,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.qrbarcode.mobile.AppContainer
-import com.qrbarcode.mobile.data.ContentParser
 import com.qrbarcode.mobile.data.BarcodeFormats
 import com.qrbarcode.mobile.data.FiducialFamily
-import com.qrbarcode.mobile.scan.Detection
 import com.qrbarcode.mobile.scan.ImageScanner
-import com.qrbarcode.mobile.ui.common.TypeIcon
 import com.qrbarcode.mobile.ui.create.CreateFormScreen
 import com.qrbarcode.mobile.ui.create.CreateKind
 import com.qrbarcode.mobile.ui.create.CreateScreen
@@ -78,6 +70,8 @@ import com.qrbarcode.mobile.ui.scan.ScanScreen
 import com.qrbarcode.mobile.ui.settings.SettingsScreen
 import com.qrbarcode.mobile.ui.theme.LocalBarColor
 import com.qrbarcode.mobile.util.Actions
+import com.qrbarcode.mobile.scan.MaxFrame
+import com.qrbarcode.mobile.ui.scan.ImageScanScreen
 import kotlinx.coroutines.launch
 
 object Routes {
@@ -89,6 +83,7 @@ object Routes {
     const val CREATE_FORM = "create/{kind}"
     const val RESULT = "result/{id}"
     const val SETTINGS = "settings"
+    const val IMAGE = "image"
     fun result(id: Long) = "result/$id"
     fun createForm(kind: CreateKind) = "create/${kind.name}"
 }
@@ -113,16 +108,11 @@ fun AppRoot(container: AppContainer) {
     val route = entry?.destination?.route
 
     var scanningImage by remember { mutableStateOf(false) }
-    var imageResults by remember { mutableStateOf<List<Detection>>(emptyList()) }
+    // The last scanned picture, shown by the IMAGE screen.
+    var imageScan by remember { mutableStateOf<MaxFrame?>(null) }
 
     val openResult: (Long) -> Unit = { id -> nav.navigate(Routes.result(id)) }
     val openDrawer: () -> Unit = { scope.launch { drawerState.open() } }
-
-    fun recordAndOpen(d: Detection) {
-        val rec = container.record(d.value, d.format, "image")
-        container.feedback.onScan(container.settings.state.value)
-        openResult(rec.id)
-    }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
@@ -137,10 +127,12 @@ fun AppRoot(container: AppContainer) {
                 }
                 val found = ImageScanner.scan(context, uri, BarcodeFormats.forStillImage(s.barcodeFormats), families)
                 scanningImage = false
-                when (found.size) {
-                    0 -> Actions.toast(context, "No QR code or barcode found in that image")
-                    1 -> recordAndOpen(found.first())
-                    else -> imageResults = found
+                if (found == null) {
+                    Actions.toast(context, "Couldn't open that image")
+                } else {
+                    if (found.codes.isNotEmpty()) container.feedback.onScan(s)
+                    imageScan = found
+                    if (route != Routes.IMAGE) nav.navigate(Routes.IMAGE)
                 }
             }
         }
@@ -244,6 +236,20 @@ fun AppRoot(container: AppContainer) {
                     onCreated = { id -> nav.navigate(Routes.result(id)) { popUpTo(Routes.CREATE) } },
                 )
             }
+            composable(Routes.IMAGE) {
+                val frame = imageScan
+                if (frame == null) {
+                    LaunchedEffect(Unit) { nav.popBackStack() }
+                } else {
+                    ImageScanScreen(
+                        container = container,
+                        frame = frame,
+                        onBack = { nav.popBackStack() },
+                        onPickAnother = { pickImage.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onDetails = openResult,
+                    )
+                }
+            }
             composable(Routes.SETTINGS) {
                 SettingsScreen(container, onOpenDrawer = openDrawer)
             }
@@ -259,45 +265,5 @@ fun AppRoot(container: AppContainer) {
                 contentAlignment = Alignment.Center,
             ) { CircularProgressIndicator() }
         }
-    }
-
-    if (imageResults.isNotEmpty()) {
-        AlertDialog(
-            onDismissRequest = { imageResults = emptyList() },
-            title = { Text("${imageResults.size} codes found") },
-            text = {
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    items(imageResults) { d ->
-                        val parsed = remember(d) { ContentParser.parse(d.value, d.format) }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    imageResults = emptyList()
-                                    recordAndOpen(d)
-                                }
-                                .padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            TypeIcon(parsed.type, size = 24.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(d.format, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(parsed.displayText, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val s = container.settings.state.value
-                    imageResults.reversed().forEach { container.history.add(it.value, it.format, "image", persist = true, keepDuplicates = s.keepDuplicates) }
-                    Actions.toast(context, "Saved ${imageResults.size} to history")
-                    imageResults = emptyList()
-                }) { Text("Save all") }
-            },
-            dismissButton = { TextButton(onClick = { imageResults = emptyList() }) { Text("Close") } },
-        )
     }
 }

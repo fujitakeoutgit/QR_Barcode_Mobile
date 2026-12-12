@@ -44,8 +44,13 @@ import androidx.compose.ui.graphics.lerp as lerpColor
 // ---- Geometry: image -> view -------------------------------------------------------------
 
 /** Maps upright analysis-image coordinates onto a FILL_CENTER preview of size view. */
-class ViewMapper(imageWidth: Int, imageHeight: Int, viewWidth: Float, viewHeight: Float) {
-    private val scale = max(viewWidth / imageWidth, viewHeight / imageHeight)
+class ViewMapper(imageWidth: Int, imageHeight: Int, viewWidth: Float, viewHeight: Float, fit: Boolean = false) {
+    // Fill (crop) like the camera preview, or fit the whole image inside the view.
+    private val scale = if (fit) {
+        min(viewWidth / imageWidth, viewHeight / imageHeight)
+    } else {
+        max(viewWidth / imageWidth, viewHeight / imageHeight)
+    }
     private val dx = (viewWidth - imageWidth * scale) / 2f
     private val dy = (viewHeight - imageHeight * scale) / 2f
 

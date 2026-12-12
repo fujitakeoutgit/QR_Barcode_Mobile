@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,9 @@ fun MaxOverlay(
     showAxes: Boolean,
     onOpen: (Track) -> Unit,
     modifier: Modifier = Modifier,
+    fit: Boolean = false,
+    onSelectionChange: (Track?) -> Unit = {},
+    emptyMessage: String? = "No codes yet. MAX shows the frame with the most codes found this session.",
 ) {
     // The selection is kept by value, so it survives when a better MAX frame replaces this one.
     var selected by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -57,7 +61,7 @@ fun MaxOverlay(
     // The frame's codes as fixed tracks, mapped onto this view the same way as the camera.
     val codes = remember(frame, viewSize) {
         if (frame == null || viewSize.width == 0 || viewSize.height == 0) return@remember emptyList()
-        val mapper = ViewMapper(frame.width, frame.height, viewSize.width.toFloat(), viewSize.height.toFloat())
+        val mapper = ViewMapper(frame.width, frame.height, viewSize.width.toFloat(), viewSize.height.toFloat(), fit)
         frame.codes.mapIndexedNotNull { i, d ->
             val corners = d.corners?.takeIf { it.size == 4 }?.map { mapper.map(it) }
                 ?: d.box?.let { mapper.map(it) }?.let { r -> listOf(r.topLeft, r.topRight, r.bottomRight, r.bottomLeft) }
@@ -70,6 +74,9 @@ fun MaxOverlay(
             track to track.geometryAt(FIXED_TIME)
         }.sortedByDescending { (_, g) -> g.rect.width * g.rect.height }
     }
+    val selectedTrack = selected?.let { key -> codes.firstOrNull { (t, _) -> t.value to t.format == key }?.first }
+    val selectionChanged by rememberUpdatedState(onSelectionChange)
+    LaunchedEffect(selectedTrack?.value, selectedTrack?.format) { selectionChanged(selectedTrack) }
     val currentCodes by rememberUpdatedState(codes)
     val open by rememberUpdatedState(onOpen)
     val currentSelected by rememberUpdatedState(selected)
@@ -101,7 +108,7 @@ fun MaxOverlay(
                 }
         ) {
             if (frame == null || image == null) return@Canvas
-            val mapper = ViewMapper(frame.width, frame.height, size.width, size.height)
+            val mapper = ViewMapper(frame.width, frame.height, size.width, size.height, fit)
             val dst = mapper.map(RectF(0f, 0f, frame.width.toFloat(), frame.height.toFloat()))
             drawImage(
                 image,
@@ -122,7 +129,7 @@ fun MaxOverlay(
                 drawTrack(t, g, 1f, true, showAxes, measurer, colorOverride = SelectedBoxColor, valueLines = 4)
             }
         }
-        if (frame == null) {
+        if (frame == null && emptyMessage != null) {
             Surface(
                 modifier = Modifier.align(Alignment.Center).padding(32.dp),
                 shape = RoundedCornerShape(12.dp),
@@ -130,7 +137,7 @@ fun MaxOverlay(
                 contentColor = Color.White,
             ) {
                 Text(
-                    "No codes yet. MAX shows the frame with the most codes found this session.",
+                    emptyMessage,
                     style = MaterialTheme.typography.bodyMedium,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(16.dp),
