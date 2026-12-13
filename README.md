@@ -51,7 +51,7 @@ A second app in this repository (`soundboard/`): a fast, customizable soundboard
   - *My sounds*: starts empty, for your recordings
 
   The voice lines, jingles, game and impact sounds are by [Kenney](https://kenney.nl) (CC0, public domain). `soundboard/tools/import_kenney.py` copies them from GitHub ports of Kenney's packs. The rest are synthesized by `soundboard/tools/make_sounds.py`.
-- **Full-screen pads**: the pads take the whole screen; when they all fit, they stretch to fill it. The app always opens on **Favorites**.
+- **Full-screen pads**: square pads take the whole screen; when they all fit, they grow as big as possible and are centered. The app always opens on **Favorites**.
 - **Side tray**: swipe right (or tap the handle on the left edge) for everything else: switching groups, search, record, add files, rearrange, manage groups, restore built-ins and settings.
 - **Low-latency mixer**: any number of sounds play at once through one audio stream, with a limiter so stacked sounds don't distort. Multi-touch works, so you can finger-drum. An optional **Play on touch** mode starts each sound the moment your finger lands.
 - **Record** your own sounds with a live waveform. Silence at the start and end is cut off automatically.

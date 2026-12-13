@@ -65,8 +65,7 @@ import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import kotlin.math.abs
-import kotlin.math.ln
+import kotlin.math.floor
 import kotlin.math.max
 import com.soundboard.mobile.data.Pad
 import com.soundboard.mobile.ui.theme.StarColor
@@ -161,7 +160,12 @@ fun PadGrid(
     LazyVerticalGrid(
         columns = GridCells.Fixed(layout.columns),
         state = gridState,
-        contentPadding = contentPadding,
+        contentPadding = PaddingValues(
+            start = contentPadding.calculateStartPadding(layoutDirection) + layout.padH,
+            end = contentPadding.calculateEndPadding(layoutDirection) + layout.padH,
+            top = contentPadding.calculateTopPadding() + layout.padTop,
+            bottom = contentPadding.calculateBottomPadding(),
+        ),
         horizontalArrangement = Arrangement.spacedBy(Gap),
         verticalArrangement = Arrangement.spacedBy(Gap),
         modifier = Modifier.fillMaxSize().then(dragModifier),
@@ -191,7 +195,6 @@ fun PadGrid(
                 progress = { progressOf(pad.id) },
                 onPlay = { onPlay(pad) },
                 onMenu = { onMenu(pad) },
-                tileHeight = layout.tileHeight,
                 modifier = itemModifier,
             )
         }
@@ -202,30 +205,33 @@ fun PadGrid(
 private val Gap = 10.dp
 private val MinTile = 96.dp
 
-private class GridLayout(val columns: Int, val tileHeight: Dp?)
+/** [padH] and [padTop] center the block of pads when they all fit on screen. */
+private class GridLayout(val columns: Int, val padH: Dp = 0.dp, val padTop: Dp = 0.dp)
 
 /**
- * When every pad fits on screen, pads stretch to fill it, with the column count that keeps
- * them closest to square. Otherwise they're square and the grid scrolls.
+ * Pads are always square. When every pad fits on screen, they're as big as possible (the
+ * column count that gives the largest squares) and centered. Otherwise the grid scrolls.
  */
 private fun fitLayout(count: Int, fixedColumns: Int, width: Dp, height: Dp): GridLayout {
     val maxColumns = if (fixedColumns > 0) fixedColumns else max(1, ((width + Gap) / (MinTile + Gap)).toInt())
-    if (count == 0) return GridLayout(maxColumns, null)
+    if (count == 0) return GridLayout(maxColumns)
     val candidates = if (fixedColumns > 0) listOf(fixedColumns) else (1..maxColumns).toList()
     var best: GridLayout? = null
-    var bestScore = Float.MAX_VALUE
+    var bestSide = 0.dp
     for (c in candidates) {
         val rows = (count + c - 1) / c
         val tileW = (width - Gap * (c - 1)) / c
         val tileH = (height - Gap * (rows - 1)) / rows
-        if (tileH < MinTile * 0.8f || tileW < MinTile * 0.8f) continue
-        val score = abs(ln(tileW.value / tileH.value))
-        if (score < bestScore) {
-            bestScore = score
-            best = GridLayout(c, tileH)
-        }
+        val side = floor(minOf(tileW, tileH).value).dp
+        if (side < MinTile * 0.8f || side <= bestSide) continue
+        bestSide = side
+        best = GridLayout(
+            columns = c,
+            padH = ((width - side * c - Gap * (c - 1)) / 2).coerceAtLeast(0.dp),
+            padTop = ((height - side * rows - Gap * (rows - 1)) / 2).coerceAtLeast(0.dp),
+        )
     }
-    return best ?: GridLayout(maxColumns, null)
+    return best ?: GridLayout(maxColumns)
 }
 
 @Composable
@@ -240,8 +246,6 @@ fun PadTile(
     progress: () -> Float? = { null },
     onPlay: () -> Unit = {},
     onMenu: () -> Unit = {},
-    /** Null for a square tile. */
-    tileHeight: Dp? = null,
 ) {
     val base = Color(pad.color)
     val fg = contentColorOn(base)
@@ -293,7 +297,7 @@ fun PadTile(
 
     BoxWithConstraints(
         modifier = modifier
-            .then(if (tileHeight != null) Modifier.fillMaxWidth().height(tileHeight) else Modifier.aspectRatio(1f))
+            .aspectRatio(1f)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
