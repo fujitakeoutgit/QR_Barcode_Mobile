@@ -23,7 +23,7 @@ jobs:
       - name: Build debug and release APKs
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug assembleRelease --stacktrace
+          ./gradlew :app:assembleDebug :app:assembleRelease --stacktrace
 
       - name: Upload APKs
         uses: actions/upload-artifact@v4
@@ -45,3 +45,43 @@ jobs:
             --target "$GITHUB_SHA" \
             --title "Latest APK (${GITHUB_REF_NAME})" \
             --notes "Built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}. Download qr-barcode-scanner.apk and install it on your phone."
+
+  soundboard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Build Soundboard debug and release APKs
+        run: |
+          chmod +x gradlew
+          ./gradlew :soundboard:assembleDebug :soundboard:assembleRelease --stacktrace
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: soundboard-apk
+          path: |
+            soundboard/build/outputs/apk/release/*.apk
+            soundboard/build/outputs/apk/debug/*.apk
+
+      - name: Publish APK as the "soundboard-latest" release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp soundboard/build/outputs/apk/release/soundboard-release.apk soundboard.apk
+          gh release delete soundboard-latest --yes --cleanup-tag || true
+          gh release create soundboard-latest soundboard.apk \
+            --prerelease \
+            --target "$GITHUB_SHA" \
+            --title "Soundboard APK (${GITHUB_REF_NAME})" \
+            --notes "Built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}. Download soundboard.apk and install it on your phone."

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Eight pads around the edge -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M33,33h12a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z
+            M49,33h10a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-10a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z
+            M63,33h12a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z
+            M33,49h12a2,2 0,0 1,2 2v6a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-6a2,2 0,0 1,2 -2z
+            M63,49h12a2,2 0,0 1,2 2v6a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-6a2,2 0,0 1,2 -2z
+            M33,63h12a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z
+            M49,63h10a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-10a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z
+            M63,63h12a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-12a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2z" />
+    <!-- Middle pad: sound wave bars -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M48.5,52h2v4h-2z M51.5,50h2v8h-2z M54.5,48.5h2v11h-2z M57.5,51h2v6h-2z" />
+</vector>

@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "QRBarcodeMobile"
 include(":app")
+include(":soundboard")

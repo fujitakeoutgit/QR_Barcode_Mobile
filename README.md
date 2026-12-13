@@ -33,3 +33,38 @@ You need JDK 17 and the Android SDK (platform 35).
 ./gradlew assembleRelease   # app/build/outputs/apk/release/app-release.apk
 ./gradlew assembleDebug
 ```
+
+---
+
+# Soundboard (Android)
+
+A second app in this repository (`soundboard/`): a fast, customizable soundboard written in Kotlin with Jetpack Compose. It installs as a separate app called **Soundboard**.
+
+## Features
+
+- **45 built-in sounds** on three boards: *Classics* (air horn, ba-dum-tss, sad trombone, applause, crickets, ta-da, drum roll, dun dun dunnn…), *Game* (coin, power up, laser, level up, game over…) and *Drums* (kick, snare, hi-hats, clap, toms, cowbell, 808…). The app synthesizes every one of them itself. `soundboard/tools/make_sounds.py` regenerates them.
+- **Low-latency mixer**: any number of sounds play at once through one audio stream, with a limiter so stacked sounds don't distort. Multi-touch works, so you can finger-drum. An optional **Play on touch** mode starts each sound the moment your finger lands.
+- **Record** your own sounds with a live waveform. Silence at the start and end is cut off automatically.
+- **Add audio files** (MP3, M4A/AAC, OGG, Opus, FLAC, WAV…), or **share** audio from any other app to *Add to Soundboard*.
+- **Edit any pad**: name, emoji icon, color, **trim** with a draggable waveform (and *Cut silence*), volume up to 200%, **speed & pitch** (0.5×–2×, with *Deep* / *Chipmunk* presets), **loop**, and what a second tap does (*Layer* / *Restart* / *Stop*).
+- **Boards** as swipeable tabs: create, rename, reorder and delete boards, and move pads between them. There's a **Favorites** tab too.
+- **Rearrange mode**: long-press and drag pads into a new order.
+- **Search** across all boards, a **random sound** button, **Stop all**, and a master volume slider.
+- Long-press a pad to **share** it as a WAV file (trim applied), duplicate it, favorite it or delete it.
+- **Backup / restore** everything (boards, pads, recordings) to a single .zip file.
+- Settings: theme (system / light / dark, wallpaper colors), pads per row, emoji-only pads, one-sound-at-a-time mode, lowering other apps' music while a sound plays, vibration, keep screen on. Sounds stop when headphones are unplugged.
+
+## Getting the APK
+
+The **Build APK** workflow builds it on every push, in its own `soundboard` job:
+
+- Download `soundboard.apk` from the **soundboard-latest** release, or
+- download the **soundboard-apk** artifact from the run in the **Actions** tab.
+
+It's signed with the same checked-in debug key as the scanner, so new builds install over old ones.
+
+## Building locally
+
+```
+./gradlew :soundboard:assembleRelease   # soundboard/build/outputs/apk/release/soundboard-release.apk
+```
