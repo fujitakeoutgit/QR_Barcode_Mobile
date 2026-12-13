@@ -48,11 +48,35 @@ class Recorder {
             record.release()
             throw IllegalStateException("The microphone is not available")
         }
+        startWith(record)
+    }
+
+    /**
+     * Records from an already-built [record] (mono 16-bit at [rate]), e.g. one capturing other
+     * apps' audio. [onFinished] runs on the recording thread once it has stopped and released it.
+     */
+    fun startWith(record: AudioRecord, onFinished: () -> Unit = {}) {
+        if (running) {
+            record.release()
+            onFinished()
+            return
+        }
         result = null
         error = null
         running = true
         _live.value = Live(recording = true)
-        thread = Thread({ loop(record) }, "soundboard-recorder").also { it.start() }
+        thread = Thread({
+            try {
+                loop(record)
+            } finally {
+                onFinished()
+            }
+        }, "soundboard-recorder").also { it.start() }
+    }
+
+    /** Asks the recording to end without waiting; the UI sees `recording` turn false and collects it. */
+    fun requestStop() {
+        running = false
     }
 
     private fun loop(record: AudioRecord) {

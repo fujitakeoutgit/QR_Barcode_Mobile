@@ -1,6 +1,7 @@
 package com.soundboard.mobile.ui.record
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -44,6 +45,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -57,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.soundboard.mobile.Container
+import com.soundboard.mobile.audio.PhoneAudioCaptureService
 import com.soundboard.mobile.audio.PlayMode
 import com.soundboard.mobile.audio.PlayRequest
 import com.soundboard.mobile.audio.Sample
@@ -110,6 +116,9 @@ fun RecordScreen(
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
     }
     var asked by remember { mutableStateOf(false) }
+    // Record what other apps are playing instead of the microphone.
+    var phoneAudio by rememberSaveable { mutableStateOf(false) }
+    var lastWasPhone by rememberSaveable { mutableStateOf(false) }
     val previewKey = "record-preview"
     val playingState = container.engine.playing.collectAsStateWithLifecycle()
     val previewing by remember { derivedStateOf { playingState.value.containsKey(previewKey) } }
@@ -147,9 +156,27 @@ fun RecordScreen(
         }
     }
 
+    val captureLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            PhoneAudioCaptureService.start(context, result.resultCode, data)
+        }
+    }
+
     fun start() {
         container.engine.stopAll() // Don't record the soundboard itself.
+        container.engine.stop(previewKey)
         recorded = null
+        lastWasPhone = phoneAudio
+        if (phoneAudio) {
+            // Android asks to "start recording or casting"; only the sound is kept.
+            try {
+                captureLauncher.launch(PhoneAudioCaptureService.consentIntent(context))
+            } catch (e: Exception) {
+                container.message("This phone can't capture audio from other apps")
+            }
+            return
+        }
         try {
             recorder.start()
         } catch (e: Exception) {
@@ -175,8 +202,8 @@ fun RecordScreen(
                 val pad = Pad(
                     id = newId(),
                     boardId = boardId,
-                    name = "Recording $count",
-                    emoji = "🎙️",
+                    name = if (lastWasPhone) "Sample $count" else "Recording $count",
+                    emoji = if (lastWasPhone) "📱" else "🎙️",
                     color = PadColors.random(),
                     sound = ref,
                     durationMs = sample.durationMs,
@@ -216,7 +243,7 @@ fun RecordScreen(
                 Icon(Icons.Filled.Mic, null, Modifier.size(64.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Recording needs access to the microphone. Sounds are only recorded while you hold the record button on.",
+                    "Recording needs the microphone permission. Android asks for it for capturing other apps' sound too. Nothing is recorded until you tap the record button.",
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyLarge,
                 )
@@ -233,6 +260,20 @@ fun RecordScreen(
                 }
                 Spacer(Modifier.weight(1f))
             } else {
+
+            if (PhoneAudioCaptureService.supported) {
+                val sources = listOf(false to "🎙️  Microphone", true to "📱  Phone audio")
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    sources.forEachIndexed { i, (phone, label) ->
+                        SegmentedButton(
+                            selected = phoneAudio == phone,
+                            onClick = { phoneAudio = phone },
+                            enabled = !live.recording && !saving,
+                            shape = SegmentedButtonDefaults.itemShape(i, sources.size),
+                        ) { Text(label) }
+                    }
+                }
+            }
 
             // Waveform: live while recording, the whole take afterwards.
             val showing = recorded
@@ -290,13 +331,28 @@ fun RecordScreen(
             )
             Text(
                 when {
+                    live.recording && lastWasPhone -> "Capturing phone audio… play something in another app, then come back and tap to stop"
                     live.recording -> "Recording… tap to stop"
                     recorded != null -> "Listen back, then save it as a pad"
+                    phoneAudio -> "Tap to start, then play the sound you want in any app"
                     else -> "Tap to start recording"
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
             )
+            val silent = live.recording && lastWasPhone && live.elapsedMs > 4000 && (live.peaks.maxOrNull() ?: 0f) < 0.004f
+            if (silent || (phoneAudio && !live.recording && recorded == null)) {
+                Text(
+                    if (silent) "Hearing nothing? Start playback in the other app. Some apps (many streaming and " +
+                        "call apps) block recording, and their sound comes through as silence."
+                    else "Captures media and game sound from apps that allow it. Calls and notifications aren't included.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (silent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                )
+            }
 
             Spacer(Modifier.weight(1f))
 
