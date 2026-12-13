@@ -606,15 +606,15 @@ def s_rim():
     return x * env_exp(n, 0.015)
 
 
+# The game sounds and the explosion were replaced by Kenney's (see import_kenney.py);
+# their generators are kept above for reference.
 SOUNDS = {
     "airhorn": s_airhorn, "rimshot": s_rimshot, "sad_trombone": s_sad_trombone, "applause": s_applause,
     "crickets": s_crickets, "tada": s_tada, "buzzer": s_buzzer, "ding": s_ding, "drumroll": s_drumroll,
     "boing": s_boing, "slide_whistle": s_slide_whistle, "censor": s_censor, "record_scratch": s_record_scratch,
-    "dun_dun": s_dun_dun, "whoosh": s_whoosh, "explosion": s_explosion, "doorbell": s_doorbell,
+    "dun_dun": s_dun_dun, "whoosh": s_whoosh, "doorbell": s_doorbell,
     "siren": s_siren, "alarm": s_alarm, "heartbeat": s_heartbeat, "thunder": s_thunder,
     "cha_ching": s_cha_ching, "charge": s_trumpet_charge,
-    "coin": s_coin, "power_up": s_power_up, "jump": s_jump, "laser": s_laser, "game_over": s_game_over,
-    "level_up": s_level_up, "hurt": s_hurt, "blip": s_blip, "extra_life": s_one_up, "teleport": s_teleport,
     "kick": s_kick, "snare": s_snare, "hihat": s_hihat, "open_hat": s_open_hat, "clap": s_clap,
     "crash": s_crash, "tom_hi": s_tom_hi, "tom_lo": s_tom_lo, "cowbell": s_cowbell, "bass_808": s_bass_808,
     "shaker": s_shaker, "rim": s_rim,

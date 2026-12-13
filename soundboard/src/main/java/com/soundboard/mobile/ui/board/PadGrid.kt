@@ -58,7 +58,16 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import kotlin.math.abs
+import kotlin.math.ln
+import kotlin.math.max
 import com.soundboard.mobile.data.Pad
 import com.soundboard.mobile.ui.theme.StarColor
 import com.soundboard.mobile.ui.theme.contentColorOn
@@ -143,13 +152,19 @@ fun PadGrid(
         )
     }
 
+    BoxWithConstraints(modifier.fillMaxSize()) {
+    val layoutDirection = LocalLayoutDirection.current
+    val width = maxWidth - contentPadding.calculateStartPadding(layoutDirection) - contentPadding.calculateEndPadding(layoutDirection)
+    val height = maxHeight - contentPadding.calculateTopPadding() - contentPadding.calculateBottomPadding()
+    val layout = remember(pads.size, columns, width, height) { fitLayout(pads.size, columns, width, height) }
+
     LazyVerticalGrid(
-        columns = if (columns <= 0) GridCells.Adaptive(100.dp) else GridCells.Fixed(columns),
+        columns = GridCells.Fixed(layout.columns),
         state = gridState,
         contentPadding = contentPadding,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = modifier.fillMaxSize().then(dragModifier),
+        horizontalArrangement = Arrangement.spacedBy(Gap),
+        verticalArrangement = Arrangement.spacedBy(Gap),
+        modifier = Modifier.fillMaxSize().then(dragModifier),
     ) {
         items(pads, key = { it.id }) { pad ->
             val dragging = pad.id == dragKey
@@ -176,10 +191,41 @@ fun PadGrid(
                 progress = { progressOf(pad.id) },
                 onPlay = { onPlay(pad) },
                 onMenu = { onMenu(pad) },
+                tileHeight = layout.tileHeight,
                 modifier = itemModifier,
             )
         }
     }
+    }
+}
+
+private val Gap = 10.dp
+private val MinTile = 96.dp
+
+private class GridLayout(val columns: Int, val tileHeight: Dp?)
+
+/**
+ * When every pad fits on screen, pads stretch to fill it, with the column count that keeps
+ * them closest to square. Otherwise they're square and the grid scrolls.
+ */
+private fun fitLayout(count: Int, fixedColumns: Int, width: Dp, height: Dp): GridLayout {
+    val maxColumns = if (fixedColumns > 0) fixedColumns else max(1, ((width + Gap) / (MinTile + Gap)).toInt())
+    if (count == 0) return GridLayout(maxColumns, null)
+    val candidates = if (fixedColumns > 0) listOf(fixedColumns) else (1..maxColumns).toList()
+    var best: GridLayout? = null
+    var bestScore = Float.MAX_VALUE
+    for (c in candidates) {
+        val rows = (count + c - 1) / c
+        val tileW = (width - Gap * (c - 1)) / c
+        val tileH = (height - Gap * (rows - 1)) / rows
+        if (tileH < MinTile * 0.8f || tileW < MinTile * 0.8f) continue
+        val score = abs(ln(tileW.value / tileH.value))
+        if (score < bestScore) {
+            bestScore = score
+            best = GridLayout(c, tileH)
+        }
+    }
+    return best ?: GridLayout(maxColumns, null)
 }
 
 @Composable
@@ -194,6 +240,8 @@ fun PadTile(
     progress: () -> Float? = { null },
     onPlay: () -> Unit = {},
     onMenu: () -> Unit = {},
+    /** Null for a square tile. */
+    tileHeight: Dp? = null,
 ) {
     val base = Color(pad.color)
     val fg = contentColorOn(base)
@@ -245,7 +293,7 @@ fun PadTile(
 
     BoxWithConstraints(
         modifier = modifier
-            .aspectRatio(1f)
+            .then(if (tileHeight != null) Modifier.fillMaxWidth().height(tileHeight) else Modifier.aspectRatio(1f))
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
@@ -270,8 +318,9 @@ fun PadTile(
             }
             .then(gestures),
     ) {
-        val emojiSize = with(LocalDensity.current) { (maxWidth * if (showName) 0.30f else 0.44f).toSp() }
-        val nameSize = with(LocalDensity.current) { (maxWidth * 0.115f).toSp() }.value.coerceIn(10f, 15f).sp
+        val side = minOf(maxWidth, maxHeight)
+        val emojiSize = with(LocalDensity.current) { (side * if (showName) 0.30f else 0.44f).toSp() }.value.coerceAtMost(110f).sp
+        val nameSize = with(LocalDensity.current) { (side * 0.115f).toSp() }.value.coerceIn(10f, 22f).sp
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,

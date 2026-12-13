@@ -349,7 +349,7 @@ fun EditPadScreen(container: Container, padId: String, snackbar: SnackbarHostSta
 
             // Board.
             if (lib.boards.size > 1) {
-                Section("Board") {
+                Section("Group") {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         lib.boards.forEach { b ->
                             FilterChip(

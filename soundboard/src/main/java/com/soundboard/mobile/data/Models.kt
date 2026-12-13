@@ -42,6 +42,8 @@ data class Pad(
 data class LibraryState(
     val boards: List<Board> = emptyList(),
     val pads: List<Pad> = emptyList(),
+    /** Which built-in sounds have been added already (see DefaultSounds.VERSION). */
+    val builtinsVersion: Int = 1,
 ) {
     fun padsOf(boardId: String): List<Pad> = pads.filter { it.boardId == boardId }
     fun pad(id: String): Pad? = pads.firstOrNull { it.id == id }
@@ -65,6 +67,7 @@ object LibraryJson {
 
     fun toJson(state: LibraryState): JSONObject = JSONObject().apply {
         put("version", VERSION)
+        put("builtins", state.builtinsVersion)
         put("boards", JSONArray().apply {
             state.boards.forEach { b ->
                 put(JSONObject().put("id", b.id).put("name", b.name).put("emoji", b.emoji))
@@ -117,7 +120,7 @@ object LibraryJson {
                 durationMs = o.optInt("duration", 0),
             )
         }
-        return LibraryState(boards, pads)
+        return LibraryState(boards, pads, json.optInt("builtins", 1))
     }
 
     private fun JSONArray?.objects(): List<JSONObject> =

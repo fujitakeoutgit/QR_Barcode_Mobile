@@ -42,7 +42,7 @@ android {
 
     // The built-in WAVs are small; storing them uncompressed lets them be read without inflating.
     androidResources {
-        noCompress += "wav"
+        noCompress += listOf("wav", "ogg")
     }
 
     compileOptions {

@@ -46,8 +46,44 @@ class Library(context: Context) {
         override fun sizeOf(key: String, value: Sample) = value.data.size * 2 + 64
     }
 
+    /** Built-in sound files that exist in this version of the app. */
+    private val assetSounds: Set<String> by lazy {
+        listOf("sounds", "kenney").flatMap { dir ->
+            appContext.assets.list(dir).orEmpty().map { "asset:$dir/$it" }
+        }.toSet()
+    }
+
     init {
-        _state.value = load() ?: seed()
+        _state.value = load()?.let(::upgrade) ?: seed()
+    }
+
+    /**
+     * After an app update: drops pads whose built-in sound was removed from the app, and adds
+     * built-in sounds that are new since this library was last upgraded (once only).
+     */
+    private fun upgrade(loaded: LibraryState): LibraryState {
+        var s = loaded
+        val pads = s.pads.filter { !it.sound.startsWith("asset:") || it.sound in assetSounds }
+        if (pads.size != s.pads.size) s = s.copy(pads = pads)
+        if (s.builtinsVersion < DefaultSounds.VERSION) {
+            val from = s.builtinsVersion
+            // The app opens on Favorites: if there are none yet, start with the suggested ones.
+            val noFavorites = s.pads.none { it.favorite }
+            val favoriteRefs = DefaultSounds.all.filter { it.favorite }.map { it.ref }.toSet()
+            val boards = s.boards.toMutableList()
+            val newPads = s.pads.map { if (noFavorites && it.sound in favoriteRefs) it.copy(favorite = true) else it }.toMutableList()
+            val have = newPads.map { it.sound }.toSet()
+            for (b in DefaultSounds.boards) {
+                val added = b.sounds.filter { it.since > from && it.ref !in have }
+                if (added.isEmpty()) continue
+                val board = boards.firstOrNull { it.name == b.name } ?: Board(newId(), b.name, b.emoji).also { boards += it }
+                added.forEach { newPads += builtInPad(it, board.id, favorite = noFavorites && it.favorite) }
+            }
+            val withFavorites = newPads
+            s = s.copy(boards = boards, pads = withFavorites, builtinsVersion = DefaultSounds.VERSION)
+        }
+        if (s != loaded) persist(s)
+        return s
     }
 
     private fun load(): LibraryState? = try {
@@ -66,21 +102,22 @@ class Library(context: Context) {
             boards += board
             b.sounds.forEach { pads += builtInPad(it, board.id) }
         }
-        return LibraryState(boards, pads).also { persist(it) }
+        return LibraryState(boards, pads, DefaultSounds.VERSION).also { persist(it) }
     }
 
-    private fun builtInPad(def: DefaultSounds.Def, boardId: String): Pad {
-        val ref = DefaultSounds.assetRef(def.file)
-        return Pad(
-            id = newId(), boardId = boardId, name = def.name, emoji = def.emoji, color = def.color,
-            sound = ref, durationMs = assetDurationMs(ref),
-        )
-    }
+    private fun builtInPad(def: DefaultSounds.Def, boardId: String, favorite: Boolean = def.favorite): Pad = Pad(
+        id = newId(), boardId = boardId, name = def.name, emoji = def.emoji, color = def.color,
+        sound = def.ref, durationMs = assetDurationMs(def.path), loop = def.loop, favorite = favorite,
+    )
 
-    private fun assetDurationMs(ref: String): Int = try {
-        // Built-ins are 16-bit mono 22050 Hz with a 44-byte header, stored uncompressed.
-        appContext.assets.openFd(ref.removePrefix("asset:")).use { ((it.length - 44) * 1000 / (22050 * 2)).toInt() }
-    } catch (e: IOException) {
+    private fun assetDurationMs(path: String): Int = try {
+        if (path.endsWith(".wav")) {
+            // Synthesized built-ins are 16-bit mono 22050 Hz with a 44-byte header, stored uncompressed.
+            appContext.assets.openFd(path).use { ((it.length - 44) * 1000 / (22050 * 2)).toInt() }
+        } else {
+            appContext.assets.openFd(path).use { AudioDecoder.durationMs(it) }
+        }
+    } catch (e: Exception) {
         0
     }
 
@@ -180,10 +217,10 @@ class Library(context: Context) {
             val pads = s.pads.toMutableList()
             val have = pads.map { it.sound }.toSet()
             for (b in DefaultSounds.boards) {
-                val missing = b.sounds.filter { DefaultSounds.assetRef(it.file) !in have }
+                val missing = b.sounds.filter { it.ref !in have }
                 if (missing.isEmpty()) continue
                 val board = boards.firstOrNull { it.name == b.name } ?: Board(newId(), b.name, b.emoji).also { boards += it }
-                missing.forEach { pads += builtInPad(it, board.id) }
+                missing.forEach { pads += builtInPad(it, board.id, favorite = false) }
                 added += missing.size
             }
             s.copy(boards = boards, pads = pads)
@@ -193,7 +230,8 @@ class Library(context: Context) {
 
     fun replaceAll(state: LibraryState) {
         cache.evictAll()
-        update { state }
+        val upgraded = upgrade(state)
+        update { upgraded }
     }
 
     // ----------------------------------------------------------------- sound files
@@ -212,7 +250,10 @@ class Library(context: Context) {
     fun loadSample(ref: String): Sample {
         cache.get(ref)?.let { return it }
         val sample = when {
-            ref.startsWith("asset:") -> appContext.assets.open(ref.removePrefix("asset:")).use { Wav.read(it.buffered()) }
+            ref.startsWith("asset:") && ref.endsWith(".wav") ->
+                appContext.assets.open(ref.removePrefix("asset:")).use { Wav.read(it.buffered()) }
+            ref.startsWith("asset:") ->
+                appContext.assets.openFd(ref.removePrefix("asset:")).use { AudioDecoder.decode(it).sample }
             ref.startsWith("file:") -> Wav.read(File(soundsDir, ref.removePrefix("file:")))
             else -> throw IOException("Unknown sound: $ref")
         }
@@ -241,7 +282,7 @@ class Library(context: Context) {
     class Imported(val pad: Pad, val truncated: Boolean)
 
     /** Decodes an audio file from another app and adds it as a pad on [boardId]. */
-    suspend fun importFile(uri: Uri, boardId: String, onProgress: (Float) -> Unit = {}): Imported = withContext(Dispatchers.IO) {
+    suspend fun importFile(uri: Uri, boardId: String, favorite: Boolean = false, onProgress: (Float) -> Unit = {}): Imported = withContext(Dispatchers.IO) {
         val result = AudioDecoder.decode(appContext, uri, onProgress)
         val ref = saveSound(result.sample)
         val pad = Pad(
@@ -252,6 +293,7 @@ class Library(context: Context) {
             color = PadColors.random(),
             sound = ref,
             durationMs = result.sample.durationMs,
+            favorite = favorite,
         )
         addPad(pad)
         Imported(pad, result.truncated)

@@ -100,6 +100,8 @@ private val RecordRed = Color(0xFFE53935)
 fun RecordScreen(
     container: Container,
     boardId: String,
+    /** Star the new pad (recording from Favorites). */
+    favorite: Boolean,
     snackbar: SnackbarHostState,
     onBack: () -> Unit,
     onSaved: (padId: String) -> Unit,
@@ -207,6 +209,7 @@ fun RecordScreen(
                     color = PadColors.random(),
                     sound = ref,
                     durationMs = sample.durationMs,
+                    favorite = favorite,
                     // Leading and trailing silence is cut off for you; adjust it in the editor.
                     trimStartMs = trimStart,
                     trimEndMs = if (trimEnd >= sample.durationMs - 5) 0 else trimEnd,

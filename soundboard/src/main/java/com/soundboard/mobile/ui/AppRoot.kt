@@ -48,7 +48,8 @@ fun AppRoot(container: Container) {
         val boardId = container.settings.state.value.lastBoardId?.takeIf { lib.board(it) != null }
             ?: lib.boards.lastOrNull()?.id
             ?: container.library.addBoard("My sounds", "🎙️").id
-        container.importSounds(uris, boardId)
+        // Starred, so they show up on Favorites, where the app opens.
+        container.importSounds(uris, boardId, favorite = true)
     }
 
     NavHost(navController = nav, startDestination = "board") {
@@ -57,7 +58,7 @@ fun AppRoot(container: Container) {
                 container = container,
                 snackbar = snackbar,
                 onEdit = { nav.navigate("edit/$it") },
-                onRecord = { nav.navigate("record/$it") },
+                onRecord = { boardId, favorite -> nav.navigate("record/$boardId?favorite=$favorite") },
                 onSettings = { nav.navigate("settings") },
                 onManageBoards = { nav.navigate("boards") },
             )
@@ -75,12 +76,16 @@ fun AppRoot(container: Container) {
             )
         }
         composable(
-            "record/{boardId}",
-            arguments = listOf(navArgument("boardId") { type = NavType.StringType }),
+            "record/{boardId}?favorite={favorite}",
+            arguments = listOf(
+                navArgument("boardId") { type = NavType.StringType },
+                navArgument("favorite") { type = NavType.BoolType; defaultValue = false },
+            ),
         ) { entry ->
             RecordScreen(
                 container = container,
                 boardId = entry.arguments?.getString("boardId").orEmpty(),
+                favorite = entry.arguments?.getBoolean("favorite") ?: false,
                 snackbar = snackbar,
                 onBack = { if (nav.currentBackStackEntry == entry) nav.popBackStack() },
                 onSaved = { padId ->

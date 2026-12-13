@@ -1,6 +1,7 @@
 package com.soundboard.mobile.audio
 
 import android.content.Context
+import android.content.res.AssetFileDescriptor
 import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -19,11 +20,35 @@ object AudioDecoder {
 
     class Result(val sample: Sample, val truncated: Boolean)
 
-    fun decode(context: Context, uri: Uri, onProgress: (Float) -> Unit = {}): Result {
+    fun decode(context: Context, uri: Uri, onProgress: (Float) -> Unit = {}): Result =
+        decode(onProgress) { it.setDataSource(context, uri, null) }
+
+    /** A sound packed (uncompressed) in the app's assets. */
+    fun decode(asset: AssetFileDescriptor): Result =
+        decode({}) { it.setDataSource(asset.fileDescriptor, asset.startOffset, asset.length) }
+
+    /** Length of an asset sound, from its header (no decoding). */
+    fun durationMs(asset: AssetFileDescriptor): Int {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(asset.fileDescriptor, asset.startOffset, asset.length)
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (f.getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true && f.containsKey(MediaFormat.KEY_DURATION)) {
+                    return (f.getLong(MediaFormat.KEY_DURATION) / 1000).toInt()
+                }
+            }
+            return 0
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun decode(onProgress: (Float) -> Unit, source: (MediaExtractor) -> Unit): Result {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            extractor.setDataSource(context, uri, null)
+            source(extractor)
             val track = (0 until extractor.trackCount).firstOrNull {
                 extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
             } ?: throw IOException("No audio in this file")

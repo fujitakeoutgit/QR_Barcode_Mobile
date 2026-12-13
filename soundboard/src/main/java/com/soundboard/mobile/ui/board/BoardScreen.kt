@@ -4,12 +4,8 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,9 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
@@ -32,74 +30,74 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shuffle
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.structuralEqualityPolicy
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.soundboard.mobile.Container
 import com.soundboard.mobile.data.Board
+import com.soundboard.mobile.data.LibraryState
 import com.soundboard.mobile.data.Pad
 import com.soundboard.mobile.ui.boards.BoardDialog
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-/** A tab: one of the boards, or the Favorites tab (board == null). */
-private data class Page(val board: Board?) {
-    val key: String get() = board?.id ?: "favorites"
-    val title: String get() = board?.let { "${it.emoji} ${it.name}" } ?: "⭐ Favorites"
-}
-
+/**
+ * The main screen: the current group's pads fill the screen. Everything else lives in the side
+ * tray (swipe right, or tap the handle on the left edge). The app always opens on Favorites.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BoardScreen(
     container: Container,
     snackbar: SnackbarHostState,
     onEdit: (String) -> Unit,
-    onRecord: (String) -> Unit,
+    onRecord: (boardId: String, favorite: Boolean) -> Unit,
     onSettings: () -> Unit,
     onManageBoards: () -> Unit,
 ) {
@@ -110,45 +108,51 @@ fun BoardScreen(
     val importStatus by container.importStatus.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val drawer = rememberDrawerState(DrawerValue.Closed)
 
-    val pages = remember(lib.boards) { listOf(Page(null)) + lib.boards.map { Page(it) } }
-    val initialPage = remember {
-        pages.indexOfFirst { it.board?.id == settings.lastBoardId }.takeIf { it >= 0 } ?: if (pages.size > 1) 1 else 0
+    // null = Favorites. Not persisted across launches on purpose: the app opens on Favorites.
+    var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selected: Board? = selectedId?.let { lib.board(it) }
+    LaunchedEffect(selected, selectedId) {
+        if (selectedId != null && selected == null) selectedId = null // the group was deleted
     }
-    val pagerState = rememberPagerState(initialPage = initialPage) { pages.size }
-    val currentPage = pages.getOrNull(pagerState.currentPage)
-    val currentBoardId: String? = currentPage?.board?.id
 
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var arranging by rememberSaveable { mutableStateOf(false) }
-    var fabOpen by remember { mutableStateOf(false) }
-    var menuOpen by remember { mutableStateOf(false) }
     var menuPadId by remember { mutableStateOf<String?>(null) }
     var addingBoard by remember { mutableStateOf(false) }
 
-    // Remember the board and load its sounds into memory, so the first tap is instant.
-    LaunchedEffect(pagerState, pages) {
-        snapshotFlow { pagerState.currentPage }.collect { i ->
-            val page = pages.getOrNull(i) ?: return@collect
-            page.board?.let { b -> if (b.id != container.settings.state.value.lastBoardId) container.settings.update { it.copy(lastBoardId = b.id) } }
-            val lib0 = library.state.value
-            val pads = page.board?.let { lib0.padsOf(it.id) } ?: lib0.favorites
-            library.preload(pads)
-            // Neighbours too, for swiping.
-            pages.getOrNull(i + 1)?.board?.let { library.preload(lib0.padsOf(it.id)) }
-            pages.getOrNull(i - 1)?.board?.let { library.preload(lib0.padsOf(it.id)) }
-        }
+    val pads: List<Pad> = when {
+        searching && query.isNotBlank() -> search(lib.pads, query)
+        selected != null -> lib.padsOf(selected.id)
+        else -> lib.favorites
+    }
+
+    // Where new recordings and files go: the open group, or (on Favorites) the last group you
+    // opened, starring them so they show up here.
+    fun addTarget(): Pair<String, Boolean>? {
+        selected?.let { return it.id to false }
+        val id = container.settings.state.value.lastBoardId?.takeIf { lib.board(it) != null }
+            ?: lib.boards.firstOrNull { it.name == "My sounds" }?.id
+            ?: lib.boards.lastOrNull()?.id
+            ?: return null
+        return id to true
+    }
+
+    LaunchedEffect(selectedId) {
+        selectedId?.let { id -> container.settings.update { it.copy(lastBoardId = id) } }
+        library.preload(pads)
     }
 
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val board = currentBoardId ?: lib.boards.firstOrNull()?.id
-        if (uris.isNotEmpty() && board != null) container.importSounds(uris, board)
+        val (board, favorite) = addTarget() ?: return@rememberLauncherForActivityResult
+        container.importSounds(uris, board, favorite)
     }
 
-    BackHandler(enabled = searching || arranging || fabOpen) {
+    BackHandler(enabled = drawer.isOpen || searching || arranging) {
         when {
-            fabOpen -> fabOpen = false
+            drawer.isOpen -> scope.launch { drawer.close() }
             arranging -> arranging = false
             else -> {
                 searching = false
@@ -162,168 +166,110 @@ fun BoardScreen(
     val playingKeys by remember(playingState) {
         derivedStateOf(structuralEqualityPolicy()) { playingState.value.keys.toSet() }
     }
-    val anyPlaying = playingKeys.isNotEmpty()
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            when {
-                arranging -> TopAppBar(
-                    title = { Text("Drag pads to move them") },
-                    navigationIcon = {
-                        IconButton(onClick = { arranging = false }) { Icon(Icons.Filled.Close, "Stop arranging") }
-                    },
-                    actions = {
-                        IconButton(onClick = { arranging = false }) { Icon(Icons.Filled.Check, "Done") }
-                    },
-                )
-                searching -> {
-                    val focus = remember { FocusRequester() }
-                    LaunchedEffect(Unit) { focus.requestFocus() }
-                    TopAppBar(
-                        title = {
-                            TextField(
-                                value = query,
-                                onValueChange = { query = it },
-                                placeholder = { Text("Search sounds") },
-                                singleLine = true,
-                                colors = TextFieldDefaults.colors(
-                                    focusedContainerColor = Color.Transparent,
-                                    unfocusedContainerColor = Color.Transparent,
-                                    focusedIndicatorColor = Color.Transparent,
-                                    unfocusedIndicatorColor = Color.Transparent,
-                                ),
-                                modifier = Modifier.fillMaxWidth().focusRequester(focus),
-                            )
-                        },
-                        navigationIcon = {
-                            IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Filled.Close, "Close search") }
-                        },
-                    )
-                }
-                else -> TopAppBar(
-                    title = { Text("Soundboard") },
-                    actions = {
-                        IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search") }
-                        IconButton(onClick = { arranging = true; fabOpen = false }) { Icon(Icons.Filled.OpenWith, "Rearrange pads") }
-                        Box {
-                            IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "More") }
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(
-                                    text = { Text("New board") },
-                                    leadingIcon = { Icon(Icons.Filled.Add, null) },
-                                    onClick = { menuOpen = false; addingBoard = true },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Manage boards") },
-                                    leadingIcon = { Icon(Icons.Filled.Dashboard, null) },
-                                    onClick = { menuOpen = false; onManageBoards() },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Restore built-in sounds") },
-                                    leadingIcon = { Icon(Icons.Filled.Restore, null) },
-                                    onClick = {
-                                        menuOpen = false
-                                        val n = library.restoreBuiltIns()
-                                        container.message(if (n == 0) "All built-in sounds are already here" else "Restored $n built-in sounds")
-                                    },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Settings") },
-                                    leadingIcon = { Icon(Icons.Filled.Settings, null) },
-                                    onClick = { menuOpen = false; onSettings() },
-                                )
-                            }
-                        }
-                    },
-                )
-            }
-        },
-        bottomBar = {
-            PlayerBar(
-                volume = settings.masterVolume,
-                onVolume = { v -> container.settings.update { it.copy(masterVolume = v) } },
-                playingCount = playingKeys.size,
-                onRandom = {
-                    val pool = if (searching && query.isNotBlank()) search(lib.pads, query)
-                    else currentPage?.board?.let { lib.padsOf(it.id) } ?: lib.favorites
-                    pool.randomOrNull()?.let { container.play(it) }
+    fun closeTrayThen(action: () -> Unit) {
+        scope.launch {
+            drawer.close()
+            action()
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = !arranging,
+        drawerContent = {
+            SideTray(
+                lib = lib,
+                selectedId = selectedId,
+                onSelect = { id ->
+                    closeTrayThen {
+                        selectedId = id
+                        searching = false
+                        query = ""
+                    }
                 },
-                onStopAll = { container.engine.stopAll() },
-                anyPlaying = anyPlaying,
+                onSearch = { closeTrayThen { searching = true } },
+                onNewGroup = { addingBoard = true },
+                onRecord = { closeTrayThen { addTarget()?.let { (b, fav) -> onRecord(b, fav) } } },
+                onImport = { closeTrayThen { importLauncher.launch(arrayOf("audio/*")) } },
+                onArrange = { closeTrayThen { arranging = true; searching = false } },
+                onManageGroups = { closeTrayThen(onManageBoards) },
+                onRestore = {
+                    val n = library.restoreBuiltIns()
+                    container.message(if (n == 0) "All built-in sounds are already here" else "Restored $n built-in sounds")
+                },
+                onSettings = { closeTrayThen(onSettings) },
             )
         },
-        floatingActionButton = {
-            if (!arranging && !searching && currentBoardId != null) {
-                AddFab(
-                    open = fabOpen,
-                    onToggle = { fabOpen = !fabOpen },
-                    onRecord = { fabOpen = false; onRecord(currentBoardId) },
-                    onImport = { fabOpen = false; importLauncher.launch(arrayOf("audio/*")) },
+    ) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbar) },
+            bottomBar = {
+                PlayerBar(
+                    volume = settings.masterVolume,
+                    onVolume = { v -> container.settings.update { it.copy(masterVolume = v) } },
+                    playingCount = playingKeys.size,
+                    anyPlaying = playingKeys.isNotEmpty(),
+                    onRandom = { pads.randomOrNull()?.let { container.play(it) } },
+                    onStopAll = { container.engine.stopAll() },
                 )
-            }
-        },
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            if (importStatus != null) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(
-                    importStatus.orEmpty(),
-                    style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            val gridPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 96.dp)
-            if (searching && query.isNotBlank()) {
-                val results = search(lib.pads, query)
-                if (results.isEmpty()) {
-                    EmptyMessage("No sounds match \"$query\"")
-                } else {
-                    PadGrid(
-                        pads = results, columns = settings.columns, showNames = settings.showNames,
-                        arranging = false, playOnTouchDown = settings.playOnTouchDown, haptics = settings.haptics,
-                        progressOf = progressOf, onPlay = container::play, onMenu = { menuPadId = it.id },
-                        onMove = { _, _ -> }, contentPadding = gridPadding,
+            },
+            floatingActionButton = {
+                if (arranging) {
+                    ExtendedFloatingActionButton(
+                        onClick = { arranging = false },
+                        icon = { Icon(Icons.Filled.Check, null) },
+                        text = { Text("Done arranging") },
                     )
                 }
-            } else {
-                ScrollableTabRow(
-                    selectedTabIndex = pagerState.currentPage.coerceIn(0, (pages.size - 1).coerceAtLeast(0)),
-                    edgePadding = 8.dp,
-                    divider = {},
-                ) {
-                    pages.forEachIndexed { i, page ->
-                        Tab(
-                            selected = pagerState.currentPage == i,
-                            onClick = { scope.launch { pagerState.animateScrollToPage(i) } },
-                            text = { Text(page.title, maxLines = 1) },
+            },
+        ) { padding ->
+            Box(Modifier.padding(padding).fillMaxSize()) {
+                Column(Modifier.fillMaxSize()) {
+                    if (searching) SearchBar(query, onQuery = { query = it }, onClose = { searching = false; query = "" })
+                    if (importStatus != null) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            importStatus.orEmpty(),
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
-                    Tab(
-                        selected = false,
-                        onClick = { addingBoard = true },
-                        icon = { Icon(Icons.Filled.Add, "New board") },
-                    )
-                }
-                HorizontalPager(
-                    state = pagerState,
-                    userScrollEnabled = !arranging,
-                    key = { pages.getOrNull(it)?.key ?: it },
-                    modifier = Modifier.fillMaxSize(),
-                ) { i ->
-                    val page = pages.getOrNull(i) ?: return@HorizontalPager
-                    val pads = page.board?.let { lib.padsOf(it.id) } ?: lib.favorites
-                    if (pads.isEmpty()) {
-                        EmptyMessage(
-                            if (page.board == null) "No favorites yet.\nLong-press a pad and choose \"Add to favorites\"."
-                            else "No sounds on this board yet.\nTap + to record one or add audio files."
+                    when {
+                        searching && query.isBlank() -> EmptyMessage("Type to search every group")
+                        searching && pads.isEmpty() -> EmptyMessage("No sounds match \"$query\"")
+                        pads.isEmpty() && selected == null -> EmptyMessage(
+                            "No favorites yet.\n\nSwipe right for the side tray to open a group, " +
+                                "then long-press a pad and choose \"Add to favorites\"."
                         )
-                    } else {
-                        PadGrid(
+                        pads.isEmpty() -> EmptyMessage("${selected?.emoji} ${selected?.name} is empty.\n\nSwipe right and choose Record or Add audio files.")
+                        else -> PadGrid(
                             pads = pads, columns = settings.columns, showNames = settings.showNames,
-                            arranging = arranging, playOnTouchDown = settings.playOnTouchDown, haptics = settings.haptics,
+                            arranging = arranging && !searching, playOnTouchDown = settings.playOnTouchDown, haptics = settings.haptics,
                             progressOf = progressOf, onPlay = container::play, onMenu = { menuPadId = it.id },
-                            onMove = library::movePad, contentPadding = gridPadding,
+                            onMove = library::movePad,
+                            contentPadding = PaddingValues(start = 14.dp, end = 10.dp, top = 10.dp, bottom = if (arranging) 88.dp else 10.dp),
+                        )
+                    }
+                }
+                // A handle on the left edge hints at the tray (tap it to open), and keeps Android's
+                // back gesture from taking a swipe that starts there.
+                if (!arranging) {
+                    Box(
+                        Modifier
+                            .align(Alignment.CenterStart)
+                            .width(18.dp)
+                            .height(160.dp)
+                            .systemGestureExclusion()
+                            .clickable { scope.launch { drawer.open() } },
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Box(
+                            Modifier
+                                .padding(start = 3.dp)
+                                .width(4.dp)
+                                .height(56.dp)
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f), RoundedCornerShape(2.dp))
                         )
                     }
                 }
@@ -373,20 +319,125 @@ fun BoardScreen(
 
     if (addingBoard) {
         BoardDialog(
-            title = "New board",
+            title = "New group",
             initial = null,
             onDismiss = { addingBoard = false },
             onSave = { name, emoji ->
                 addingBoard = false
                 val board = library.addBoard(name, emoji)
-                val idx = library.state.value.boards.indexOfFirst { it.id == board.id } + 1
-                scope.launch {
-                    // Wait for the new tab to exist, then go to it.
-                    snapshotFlow { pagerState.pageCount }.first { it > idx }
-                    pagerState.animateScrollToPage(idx)
-                }
+                selectedId = board.id
+                scope.launch { drawer.close() }
             },
         )
+    }
+}
+
+@Composable
+private fun SideTray(
+    lib: LibraryState,
+    selectedId: String?,
+    onSelect: (String?) -> Unit,
+    onSearch: () -> Unit,
+    onNewGroup: () -> Unit,
+    onRecord: () -> Unit,
+    onImport: () -> Unit,
+    onArrange: () -> Unit,
+    onManageGroups: () -> Unit,
+    onRestore: () -> Unit,
+    onSettings: () -> Unit,
+) {
+    ModalDrawerSheet(Modifier.width(300.dp)) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        ) {
+            Text(
+                "Soundboard",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp),
+            )
+            TrayItem("Search sounds", Icons.Filled.Search, onClick = onSearch)
+
+            TrayHeader("Groups")
+            GroupItem("⭐", "Favorites", lib.favorites.size, selectedId == null) { onSelect(null) }
+            lib.boards.forEach { b ->
+                GroupItem(b.emoji, b.name, lib.pads.count { it.boardId == b.id }, selectedId == b.id) { onSelect(b.id) }
+            }
+            TrayItem("New group", Icons.Filled.Add, onClick = onNewGroup)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            TrayHeader("Add sounds")
+            TrayItem("Record", Icons.Filled.Mic, onClick = onRecord)
+            TrayItem("Add audio files", Icons.Filled.AudioFile, onClick = onImport)
+
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            TrayItem("Rearrange pads", Icons.Filled.OpenWith, onClick = onArrange)
+            TrayItem("Manage groups", Icons.Filled.Dashboard, onClick = onManageGroups)
+            TrayItem("Restore built-in sounds", Icons.Filled.Restore, onClick = onRestore)
+            TrayItem("Settings", Icons.Filled.Settings, onClick = onSettings)
+        }
+    }
+}
+
+@Composable
+private fun TrayHeader(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.padding(start = 16.dp, top = 12.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+private fun TrayItem(label: String, icon: ImageVector, onClick: () -> Unit) {
+    NavigationDrawerItem(
+        label = { Text(label) },
+        icon = { Icon(icon, null) },
+        selected = false,
+        onClick = onClick,
+        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = Color.Transparent),
+    )
+}
+
+@Composable
+private fun GroupItem(emoji: String, name: String, count: Int, selected: Boolean, onClick: () -> Unit) {
+    NavigationDrawerItem(
+        label = { Text(name, maxLines = 1) },
+        icon = { Text(emoji, fontSize = 20.sp) },
+        badge = { Text("$count", style = MaterialTheme.typography.labelMedium) },
+        selected = selected,
+        onClick = onClick,
+    )
+}
+
+@Composable
+private fun SearchBar(query: String, onQuery: (String) -> Unit, onClose: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp),
+    ) {
+        Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        TextField(
+            value = query,
+            onValueChange = onQuery,
+            placeholder = { Text("Search sounds") },
+            singleLine = true,
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = Color.Transparent,
+                unfocusedContainerColor = Color.Transparent,
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+            modifier = Modifier.weight(1f).focusRequester(focus),
+        )
+        IconButton(onClick = onClose) { Icon(Icons.Filled.Close, "Close search") }
     }
 }
 
@@ -434,36 +485,5 @@ private fun PlayerBar(
                 Text(if (playingCount > 1) "Stop ($playingCount)" else "Stop")
             }
         }
-    }
-}
-
-@Composable
-private fun AddFab(open: Boolean, onToggle: () -> Unit, onRecord: () -> Unit, onImport: () -> Unit) {
-    Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AnimatedVisibility(visible = open, enter = fadeIn() + scaleIn(), exit = fadeOut() + scaleOut()) {
-            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                FabOption("Add audio files", Icons.Filled.AudioFile, onImport)
-                FabOption("Record", Icons.Filled.Mic, onRecord)
-            }
-        }
-        FloatingActionButton(onClick = onToggle) {
-            Icon(if (open) Icons.Filled.Close else Icons.Filled.Add, contentDescription = if (open) "Close" else "Add a sound")
-        }
-    }
-}
-
-@Composable
-private fun FabOption(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Surface(
-            shape = MaterialTheme.shapes.small,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            tonalElevation = 2.dp,
-            shadowElevation = 2.dp,
-        ) {
-            Text(label, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp))
-        }
-        Spacer(Modifier.width(10.dp))
-        SmallFloatingActionButton(onClick = onClick, modifier = Modifier.padding(end = 4.dp)) { Icon(icon, contentDescription = label) }
     }
 }

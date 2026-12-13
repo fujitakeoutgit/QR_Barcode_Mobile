@@ -149,7 +149,7 @@ fun SettingsScreen(container: Container, snackbar: SnackbarHostState, onBack: ()
 
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             Header("Your sounds")
-            Clickable("Back up", "Save all boards, pads and recordings to a .zip file", enabled = !busy) {
+            Clickable("Back up", "Save all groups, pads and recordings to a .zip file", enabled = !busy) {
                 val date = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
                 exportLauncher.launch("soundboard-backup-$date.zip")
             }
@@ -167,7 +167,8 @@ fun SettingsScreen(container: Container, snackbar: SnackbarHostState, onBack: ()
                 headlineContent = { Text("Soundboard ${BuildConfig.VERSION_NAME}") },
                 supportingContent = {
                     Text(
-                        "Every built-in sound is synthesized from scratch for this app. " +
+                        "Voice lines, jingles, game and impact sounds are by Kenney (kenney.nl), CC0. " +
+                            "The other built-in sounds are synthesized by the app. " +
                             "Your recordings and imports stay on this phone unless you share or back them up."
                     )
                 },
@@ -201,7 +202,7 @@ fun SettingsScreen(container: Container, snackbar: SnackbarHostState, onBack: ()
         AlertDialog(
             onDismissRequest = { confirmRestore = false },
             title = { Text("Restore from a backup?") },
-            text = { Text("All boards, pads and recordings here are replaced by the ones in the backup.") },
+            text = { Text("All groups, pads and recordings here are replaced by the ones in the backup.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRestore = false

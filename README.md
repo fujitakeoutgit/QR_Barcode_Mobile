@@ -42,17 +42,27 @@ A second app in this repository (`soundboard/`): a fast, customizable soundboard
 
 ## Features
 
-- **45 built-in sounds** on three boards: *Classics* (air horn, ba-dum-tss, sad trombone, applause, crickets, ta-da, drum roll, dun dun dunnn…), *Game* (coin, power up, laser, level up, game over…) and *Drums* (kick, snare, hi-hats, clap, toms, cowbell, 808…). The app synthesizes every one of them itself. `soundboard/tools/make_sounds.py` regenerates them.
+- **114 built-in sounds** in five groups, plus an empty one for your own:
+  - *Classics*: air horn, ba-dum-tss, sad trombone, applause, crickets, drum roll, punch, glass smash…
+  - *Announcer*: voice lines like "Ready?", "Go!", "Game over", "You win!", "Fire in the hole!"
+  - *Game*: lasers, power-ups, zaps, explosions, sci-fi sounds
+  - *Jingles*: short sax, 8-bit, steel drum, strings and brass stingers
+  - *Drums*: kick, snare, hi-hats, clap, toms, cowbell, 808
+  - *My sounds*: starts empty, for your recordings
+
+  The voice lines, jingles, game and impact sounds are by [Kenney](https://kenney.nl) (CC0, public domain). `soundboard/tools/import_kenney.py` copies them from GitHub ports of Kenney's packs. The rest are synthesized by `soundboard/tools/make_sounds.py`.
+- **Full-screen pads**: the pads take the whole screen; when they all fit, they stretch to fill it. The app always opens on **Favorites**.
+- **Side tray**: swipe right (or tap the handle on the left edge) for everything else: switching groups, search, record, add files, rearrange, manage groups, restore built-ins and settings.
 - **Low-latency mixer**: any number of sounds play at once through one audio stream, with a limiter so stacked sounds don't distort. Multi-touch works, so you can finger-drum. An optional **Play on touch** mode starts each sound the moment your finger lands.
 - **Record** your own sounds with a live waveform. Silence at the start and end is cut off automatically.
 - **Sample phone audio** (Android 10+): switch the recorder to *Phone audio* to capture what other apps play (videos, games, music), not the microphone. Android shows its "start recording or casting" prompt; only the sound is kept. Apps can block this (many streaming apps do), and calls and notifications are never included.
 - **Add audio files** (MP3, M4A/AAC, OGG, Opus, FLAC, WAV…), or **share** audio from any other app to *Add to Soundboard*.
 - **Edit any pad**: name, emoji icon, color, **trim** with a draggable waveform (and *Cut silence*), volume up to 200%, **speed & pitch** (0.5×–2×, with *Deep* / *Chipmunk* presets), **loop**, and what a second tap does (*Layer* / *Restart* / *Stop*).
-- **Boards** as swipeable tabs: create, rename, reorder and delete boards, and move pads between them. There's a **Favorites** tab too.
+- **Groups**: create, rename, reorder and delete them, and move pads between them.
 - **Rearrange mode**: long-press and drag pads into a new order.
-- **Search** across all boards, a **random sound** button, **Stop all**, and a master volume slider.
+- **Search** across all groups, a **random sound** button, **Stop all**, and a master volume slider.
 - Long-press a pad to **share** it as a WAV file (trim applied), duplicate it, favorite it or delete it.
-- **Backup / restore** everything (boards, pads, recordings) to a single .zip file.
+- **Backup / restore** everything (groups, pads, recordings) to a single .zip file.
 - Settings: theme (system / light / dark, wallpaper colors), pads per row, emoji-only pads, one-sound-at-a-time mode, lowering other apps' music while a sound plays, vibration, keep screen on. Sounds stop when headphones are unplugged.
 
 ## Getting the APK

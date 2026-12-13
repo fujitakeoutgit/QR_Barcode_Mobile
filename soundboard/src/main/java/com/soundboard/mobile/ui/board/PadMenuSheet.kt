@@ -98,7 +98,7 @@ fun PadMenuSheet(
             )
             MenuItem("Duplicate", Icons.Filled.ContentCopy, onClick = onDuplicate)
             if (boards.size > 1) {
-                MenuItem("Move to board…", Icons.Filled.DriveFileMove, onClick = { showBoards = !showBoards })
+                MenuItem("Move to group…", Icons.Filled.DriveFileMove, onClick = { showBoards = !showBoards })
                 if (showBoards) {
                     boards.filter { it.id != pad.boardId }.forEach { b ->
                         ListItem(

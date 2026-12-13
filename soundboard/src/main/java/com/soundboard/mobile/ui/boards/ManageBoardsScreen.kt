@@ -63,7 +63,7 @@ fun ManageBoardsScreen(container: Container, snackbar: SnackbarHostState, onBack
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
-                title = { Text("Boards") },
+                title = { Text("Groups") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
             )
         },
@@ -71,7 +71,7 @@ fun ManageBoardsScreen(container: Container, snackbar: SnackbarHostState, onBack
             ExtendedFloatingActionButton(
                 onClick = { adding = true },
                 icon = { Icon(Icons.Filled.Add, null) },
-                text = { Text("New board") },
+                text = { Text("New group") },
             )
         },
     ) { padding ->
@@ -106,13 +106,13 @@ fun ManageBoardsScreen(container: Container, snackbar: SnackbarHostState, onBack
     }
 
     if (adding) {
-        BoardDialog("New board", null, onDismiss = { adding = false }) { name, emoji ->
+        BoardDialog("New group", null, onDismiss = { adding = false }) { name, emoji ->
             adding = false
             library.addBoard(name, emoji)
         }
     }
     editing?.let { board ->
-        BoardDialog("Rename board", board, onDismiss = { editing = null }) { name, emoji ->
+        BoardDialog("Rename group", board, onDismiss = { editing = null }) { name, emoji ->
             editing = null
             library.updateBoard(board.copy(name = name.ifBlank { board.name }, emoji = emoji.ifBlank { board.emoji }))
         }
@@ -124,9 +124,9 @@ fun ManageBoardsScreen(container: Container, snackbar: SnackbarHostState, onBack
             title = { Text("Delete ${board.emoji} ${board.name}?") },
             text = {
                 Text(
-                    if (count == 0) "The board is empty."
+                    if (count == 0) "The group is empty."
                     else "Its $count ${if (count == 1) "sound" else "sounds"} will be deleted too. " +
-                        "To keep them, move them to another board first."
+                        "To keep them, move them to another group first."
                 )
             },
             confirmButton = {

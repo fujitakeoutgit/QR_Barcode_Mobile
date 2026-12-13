@@ -64,7 +64,7 @@ class Container(app: Application) {
     }
 
     /** Imports audio files as new pads on [boardId], in the background. */
-    fun importSounds(uris: List<Uri>, boardId: String) {
+    fun importSounds(uris: List<Uri>, boardId: String, favorite: Boolean = false) {
         if (uris.isEmpty()) return
         scope.launch {
             val added = ArrayList<Pad>()
@@ -73,7 +73,7 @@ class Container(app: Application) {
             uris.forEachIndexed { i, uri ->
                 importStatus.value = if (uris.size > 1) "Importing ${i + 1} of ${uris.size}…" else "Importing…"
                 try {
-                    val r = library.importFile(uri, boardId)
+                    val r = library.importFile(uri, boardId, favorite)
                     added += r.pad
                     truncated = truncated || r.truncated
                 } catch (e: Exception) {
