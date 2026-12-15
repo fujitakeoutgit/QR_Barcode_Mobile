@@ -56,14 +56,7 @@ import com.qrbarcode.mobile.data.FiducialFamily
 import com.qrbarcode.mobile.scan.AprilTagNative
 import com.qrbarcode.mobile.data.ThemeMode
 import com.qrbarcode.mobile.data.AccentColor
-import com.qrbarcode.mobile.ui.theme.wallpaperColorsSupported
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.outlined.ColorLens
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import com.qrbarcode.mobile.ui.common.MenuButton
 import com.qrbarcode.mobile.ui.theme.appBarColors
 import com.qrbarcode.mobile.util.Actions
@@ -146,7 +139,7 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
 
             Header("Appearance")
             ActionRow(Icons.Outlined.Palette, "Theme", s.theme.label) { themeDialog = true }
-            ActionRow(Icons.Outlined.ColorLens, "Accent color", s.accent.label) { accentDialog = true }
+            ActionRow(Icons.Outlined.ColorLens, "Accent color", if (s.accent == AccentColor.CUSTOM) hexOf(s.accentCustom) else s.accent.label) { accentDialog = true }
 
             Header("About")
             ActionRow(Icons.Outlined.Info, "Version", BuildConfig.VERSION_NAME, enabled = false) {}
@@ -178,31 +171,7 @@ fun SettingsScreen(container: AppContainer, onOpenDrawer: () -> Unit) {
     }
 
     if (accentDialog) {
-        val choices = AccentColor.entries.filter { it != AccentColor.WALLPAPER || wallpaperColorsSupported }
-        val pick = { a: AccentColor -> update { it.copy(accent = a) }; accentDialog = false }
-        AlertDialog(
-            onDismissRequest = { accentDialog = false },
-            title = { Text("Accent color") },
-            text = {
-                Column {
-                    choices.forEach { a ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { pick(a) }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(selected = s.accent == a, onClick = { pick(a) })
-                            ColorSwatch(a)
-                            Spacer(Modifier.width(12.dp))
-                            Text(a.label)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { accentDialog = false }) { Text("Close") } },
-        )
+        AccentDialog(s, update) { accentDialog = false }
     }
 
     if (formatsDialog) {
@@ -281,23 +250,4 @@ private fun ActionRow(icon: ImageVector, title: String, subtitle: String?, enabl
         }
     }
     HorizontalDivider(Modifier.padding(start = 64.dp))
-}
-
-/** A round sample of an accent color; the wallpaper option shows a rainbow. */
-@Composable
-private fun ColorSwatch(a: AccentColor) {
-    val fill = if (a == AccentColor.WALLPAPER) {
-        Modifier.background(
-            Brush.sweepGradient(listOf(Color(0xFFE53935), Color(0xFFFDD835), Color(0xFF43A047), Color(0xFF1E88E5), Color(0xFF8E24AA), Color(0xFFE53935))),
-            CircleShape,
-        )
-    } else {
-        Modifier.background(Color(a.light), CircleShape)
-    }
-    Box(
-        Modifier
-            .size(24.dp)
-            .then(fill)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-    )
 }

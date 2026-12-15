@@ -69,6 +69,7 @@ import com.qrbarcode.mobile.ui.result.ResultScreen
 import com.qrbarcode.mobile.ui.scan.ScanScreen
 import com.qrbarcode.mobile.ui.settings.SettingsScreen
 import com.qrbarcode.mobile.ui.theme.LocalBarColor
+import com.qrbarcode.mobile.ui.theme.LocalOnBarColor
 import com.qrbarcode.mobile.util.Actions
 import com.qrbarcode.mobile.scan.MaxFrame
 import com.qrbarcode.mobile.ui.scan.ImageScanScreen
@@ -170,9 +171,9 @@ fun AppRoot(container: AppContainer) {
                         .padding(horizontal = 20.dp, vertical = 20.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Outlined.QrCodeScanner, null, tint = Color.White, modifier = Modifier.size(32.dp))
+                    Icon(Icons.Outlined.QrCodeScanner, null, tint = LocalOnBarColor.current, modifier = Modifier.size(32.dp))
                     Spacer(Modifier.width(16.dp))
-                    Text("QR Barcode Scanner", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                    Text("QR Barcode Scanner", color = LocalOnBarColor.current, fontSize = 20.sp, fontWeight = FontWeight.Medium)
                 }
                 DrawerItem.entries.forEach { item ->
                     val selected = item.route != null && item.route == route

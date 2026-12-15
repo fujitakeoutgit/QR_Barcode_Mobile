@@ -27,6 +27,8 @@ enum class AccentColor(val label: String, val light: Long, val dark: Long) {
     TEAL("Teal", 0xFF00897B, 0xFF26A69A),
     GRAY("Gray", 0xFF546E7A, 0xFF78909C),
     WALLPAPER("Wallpaper colors", 0xFF0B7AF5, 0xFF3D8EF7),
+    /** Any color the user picks; it is stored in [AppSettings.accentCustom]. */
+    CUSTOM("Custom", 0xFF0B7AF5, 0xFF3D8EF7),
 }
 
 data class MyContact(
@@ -73,6 +75,8 @@ data class AppSettings(
     val saveVrTaps: Boolean = true,
     val theme: ThemeMode = ThemeMode.SYSTEM,
     val accent: AccentColor = AccentColor.BLUE,
+    /** The custom accent as opaque ARGB, used when [accent] is CUSTOM. */
+    val accentCustom: Long = 0xFF0B7AF5,
     val myContact: MyContact? = null,
     val fiducialsEnabled: Boolean = true,
     val fiducialFamilies: Set<String> = FiducialFamily.defaults,
@@ -110,6 +114,7 @@ class SettingsRepository(context: Context) {
             saveVrTaps = prefs.getBoolean("save_vr_taps", d.saveVrTaps),
             theme = enumOr(prefs.getString("theme", null), d.theme),
             accent = enumOr(prefs.getString("accent", null), d.accent),
+            accentCustom = prefs.getLong("accent_custom", d.accentCustom),
             myContact = MyContact.fromJson(prefs.getString("my_contact", null)),
             fiducialsEnabled = prefs.getBoolean("fiducials_enabled", d.fiducialsEnabled),
             fiducialFamilies = readFamilies(d.fiducialFamilies),
@@ -132,6 +137,7 @@ class SettingsRepository(context: Context) {
             .putBoolean("save_vr_taps", s.saveVrTaps)
             .putString("theme", s.theme.name)
             .putString("accent", s.accent.name)
+            .putLong("accent_custom", s.accentCustom)
             .putString("my_contact", s.myContact?.toJson())
             .putBoolean("fiducials_enabled", s.fiducialsEnabled)
             .putStringSet("fiducial_families", s.fiducialFamilies)

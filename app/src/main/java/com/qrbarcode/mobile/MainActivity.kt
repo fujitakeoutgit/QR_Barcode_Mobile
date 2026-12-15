@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         val container = (application as QrApp).container
         setContent {
             val settings by container.settings.state.collectAsStateWithLifecycle()
-            QrTheme(settings.theme, settings.accent) {
+            QrTheme(settings.theme, settings.accent, settings.accentCustom) {
                 AppRoot(container)
             }
         }
